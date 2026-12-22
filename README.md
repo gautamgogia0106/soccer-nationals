@@ -1,5 +1,7 @@
 # RoboCup Nationals | Our soccer robot
 
+[Download the six-page student guide (PDF)](Soccer-Nationals.pdf)
+
 Our robot looks for a ball using six sensors across its front. Four more sensors look down for white lines. When the robot sees a line, it tries to move back onto the green field.
 
 **Calibration means teaching the robot what to expect.** Before a game, we show it what standing still feels like, what the green floor looks like and which way to face.
