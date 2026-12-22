@@ -41,7 +41,7 @@ const int FL_FORWARD = 1;
 const int APPROACH_SPEED = 165;
 const int STRAFE_SPEED   = 185;
 const int ATTACK_SPEED   = 220;
-const int ESCAPE_SPEED   = 190;
+const int ESCAPE_SPEED   = 210;
 const int MAX_SPEED      = 230;
 
 // =====================================
@@ -97,26 +97,10 @@ const char* SENSOR_NAMES[4] = {
 };
 
 // =====================================
-// CALIBRATED WHITE THRESHOLDS
-// =====================================
+// Green is the only playable surface. Ratios are in thousandths.
+const int GREEN_MARGIN = 60;
+int minRG[4], maxRG[4], minBG[4], maxBG[4];
 
-// RED / GREEN * 1000
-int WHITE_RG_MIN[4]; const int baseRG[4] = {
-  675,  // FRONT
-  630,  // BACK
-  760,  // LEFT
-  735   // RIGHT
-};
-
-// BLUE / GREEN * 1000
-int WHITE_BG_MIN[4]; const int baseBG[4] = {
-  735,  // FRONT
-  570,  // BACK
-  755,  // LEFT
-  715   // RIGHT
-};
-
-// =====================================
 // APDS9960 REGISTERS
 // =====================================
 
@@ -164,39 +148,25 @@ byte nextColorSensor = 0;
 // TIMING
 // =====================================
 
-const unsigned long COLOR_INTERVAL = 15;
-const unsigned long COLOR_FRESH_MS = 250;
+const unsigned long COLOR_INTERVAL = 5;
+const unsigned long COLOR_FRESH_MS = 100;
 
-const unsigned long ESCAPE_TIME = 200;
+const unsigned long ESCAPE_TIME = 250;
 const unsigned long DEBUG_INTERVAL = 250;
 const unsigned long START_DELAY = 3000;
 
 unsigned long lastColorRead = 0;
 unsigned long lastDebug = 0;
 
-unsigned long escapeUntil = 0;
-unsigned long whiteClearedAt = 0;
+const unsigned long RECOVERY_MS = 400;
+const unsigned long SAMPLE_GAP_MS = 32; // longer than 27.8 ms integration
+const byte FRONT_BIT=1<<FRONT, BACK_BIT=1<<BACK;
+const byte LEFT_BIT=1<<LEFT, RIGHT_BIT=1<<RIGHT;
+byte escapeMask=0, blockedMask=0, freshMask=0, greenRounds=0;
+unsigned long lastVote[4], clearSince=0, recoveryStart=0;
 
 bool robotEnabled = false;
 bool escapeActive = false;
-
-// =====================================
-// ESCAPE MODES
-// =====================================
-
-enum EscapeMode {
-  ESCAPE_NONE,
-  ESCAPE_FORWARD,
-  ESCAPE_BACKWARD,
-  ESCAPE_LEFT,
-  ESCAPE_RIGHT,
-  ESCAPE_FORWARD_LEFT,
-  ESCAPE_FORWARD_RIGHT,
-  ESCAPE_BACKWARD_LEFT,
-  ESCAPE_BACKWARD_RIGHT
-};
-
-EscapeMode escapeMode = ESCAPE_NONE;
 
 // =====================================
 // MOTOR CONTROL
@@ -276,6 +246,15 @@ int getCorrection() {
 
 void moveRobot(int forwardSpeed, int strafeSpeed) {
 
+  // Only limit tracking and search. Boundary escape always has priority.
+  if (!escapeActive && blockedMask) {
+    if (millis()-recoveryStart >= RECOVERY_MS) blockedMask=0;
+    if ((forwardSpeed>0 && (blockedMask&FRONT_BIT)) ||
+        (forwardSpeed<0 && (blockedMask&BACK_BIT))) forwardSpeed=0;
+    if ((strafeSpeed>0 && (blockedMask&RIGHT_BIT)) ||
+        (strafeSpeed<0 && (blockedMask&LEFT_BIT))) strafeSpeed=0;
+    if (!forwardSpeed && !strafeSpeed) { stopMotors(); return; }
+  }
   int correction = getCorrection();
 
   int fr = forwardSpeed - strafeSpeed - correction;
@@ -426,7 +405,7 @@ bool initAPDS(byte index) {
   ok &= writeAPDS(APDS_ENABLE, 0x00);
   delay(10);
 
-  ok &= writeAPDS(APDS_ATIME, 0xDB);
+  ok &= writeAPDS(APDS_ATIME, 0xF6);
   ok &= writeAPDS(APDS_CONTROL, 0x02);
   ok &= writeAPDS(APDS_ENABLE, 0x03);
 
@@ -448,19 +427,12 @@ bool detectWhite(
   int &bg
 ) {
 
-  if (g == 0) {
-    rg = 0;
-    bg = 0;
-    return false;
-  }
-
-  rg = (long)r * 1000L / g;
-  bg = (long)b * 1000L / g;
-
-  return (
-    rg >= WHITE_RG_MIN[index] &&
-    bg >= WHITE_BG_MIN[index]
-  );
+  if (!g) { rg=bg=0; return true; }
+  rg = min(32767L, (long)r*1000/g);
+  bg = min(32767L, (long)b*1000/g);
+  // WHITE in the monitor means any colour outside the green range.
+  return g<=r || g<=b || rg<minRG[index] || rg>maxRG[index] ||
+         bg<minBG[index] || bg>maxBG[index];
 }
 
 // =====================================
@@ -511,6 +483,11 @@ bool readColor(byte index) {
   color[index].valid = true;
 
   colorUpdated[index] = millis();
+  if (escapeActive && !white && !(freshMask & (1<<index)) &&
+      colorUpdated[index]-lastVote[index] >= SAMPLE_GAP_MS) {
+    lastVote[index]=colorUpdated[index];
+    freshMask |= 1<<index;
+  }
 
   return true;
 }
@@ -657,129 +634,52 @@ int readBallDirection() {
 // WHITE BOUNDARY ESCAPE
 // =====================================
 
-void runEscape() {
+bool contradictory(byte mask) {
+  return ((mask&FRONT_BIT) && (mask&BACK_BIT)) ||
+         ((mask&LEFT_BIT) && (mask&RIGHT_BIT));
+}
 
-  switch (escapeMode) {
-
-    case ESCAPE_FORWARD:
-      forward(ESCAPE_SPEED);
-      break;
-
-    case ESCAPE_BACKWARD:
-      backward(ESCAPE_SPEED);
-      break;
-
-    case ESCAPE_LEFT:
-      strafeLeft(ESCAPE_SPEED);
-      break;
-
-    case ESCAPE_RIGHT:
-      strafeRight(ESCAPE_SPEED);
-      break;
-
-    case ESCAPE_FORWARD_LEFT:
-      forwardLeft(ESCAPE_SPEED);
-      break;
-
-    case ESCAPE_FORWARD_RIGHT:
-      forwardRight(ESCAPE_SPEED);
-      break;
-
-    case ESCAPE_BACKWARD_LEFT:
-      backwardLeft(ESCAPE_SPEED);
-      break;
-
-    case ESCAPE_BACKWARD_RIGHT:
-      backwardRight(ESCAPE_SPEED);
-      break;
-
-    default:
-      stopMotors();
-      break;
-  }
+void resetConfirmation() {
+  greenRounds=freshMask=0;
+  for (byte i=0;i<4;i++) lastVote[i]=colorUpdated[i];
 }
 
 bool avoidBoundary() {
-
-  unsigned long now = millis();
-
-  bool frontWhite = color[FRONT].white;
-  bool backWhite = color[BACK].white;
-  bool leftWhite = color[LEFT].white;
-  bool rightWhite = color[RIGHT].white;
-
-  bool anyWhite =
-    frontWhite || backWhite ||
-    leftWhite || rightWhite;
-
-  // Opposite boundaries detected:
-  // stop rather than choose a direction.
-  if ((frontWhite && backWhite) ||
-      (leftWhite && rightWhite)) {
-
-    escapeMode = ESCAPE_NONE;
-    escapeActive = false;
-
-    stopMotors();
-    return true;
-  }
-
-  // White boundary detected.
-  if (anyWhite) {
-
-    if (frontWhite && leftWhite) {
-      escapeMode = ESCAPE_BACKWARD_RIGHT;
-    }
-    else if (frontWhite && rightWhite) {
-      escapeMode = ESCAPE_BACKWARD_LEFT;
-    }
-    else if (backWhite && leftWhite) {
-      escapeMode = ESCAPE_FORWARD_RIGHT;
-    }
-    else if (backWhite && rightWhite) {
-      escapeMode = ESCAPE_FORWARD_LEFT;
-    }
-    else if (frontWhite) {
-      escapeMode = ESCAPE_BACKWARD;
-    }
-    else if (backWhite) {
-      escapeMode = ESCAPE_FORWARD;
-    }
-    else if (leftWhite) {
-      escapeMode = ESCAPE_RIGHT;
-    }
-    else if (rightWhite) {
-      escapeMode = ESCAPE_LEFT;
-    }
-
-    escapeActive = true;
-    whiteClearedAt = 0;
-
-    runEscape();
-    return true;
-  }
-
-  // Boundary has cleared.
-  // Continue the previous escape for 200 ms.
-  if (escapeActive) {
-
-    if (whiteClearedAt == 0)
-      whiteClearedAt = now;
-
-    if (now - whiteClearedAt < ESCAPE_TIME) {
-      runEscape();
+  byte seen=0;
+  for (byte i=0;i<4;i++) if (color[i].white) seen |= 1<<i;
+  unsigned long now=millis();
+  if (seen) {
+    escapeActive=true;
+    resetConfirmation();
+    // Remember the first edge. Add adjacent edges, never reverse on conflict.
+    if (contradictory(seen | escapeMask)) {
+      stopMotors();
       return true;
     }
-
-    escapeActive = false;
-    escapeMode = ESCAPE_NONE;
-    whiteClearedAt = 0;
+    escapeMask |= seen;
+  } else {
+    if (!escapeActive) return false;
+    if (greenRounds<3 && freshMask==15) {
+      freshMask=0;
+      if (++greenRounds==3) clearSince=now;
+    }
+    if (greenRounds==3 && now-clearSince>=ESCAPE_TIME) {
+      blockedMask=escapeMask;
+      recoveryStart=now;
+      escapeActive=false;
+      escapeMask=0;
+      return false;
+    }
   }
-
-  return false;
+  if (!escapeMask) { stopMotors(); return true; }
+  int f=(escapeMask&FRONT_BIT) ? -ESCAPE_SPEED :
+        (escapeMask&BACK_BIT) ? ESCAPE_SPEED : 0;
+  int x=(escapeMask&LEFT_BIT) ? ESCAPE_SPEED :
+        (escapeMask&RIGHT_BIT) ? -ESCAPE_SPEED : 0;
+  moveRobot(f,x);
+  return true;
 }
 
-// =====================================
 // ATTACKER BALL TRACKING
 // =====================================
 
@@ -878,7 +778,7 @@ void printDebug() {
   Serial.print(targetHeading);
 
   Serial.print(" | ESCAPE:");
-  Serial.print((int)escapeMode);
+  Serial.print((int)escapeMask);
 
   for (byte i = 0; i < 4; i++) {
 
@@ -929,7 +829,6 @@ void setup() {
 
   stopMotors();
 
-  for (byte i=0;i<4;i++) { WHITE_RG_MIN[i]=baseRG[i]; WHITE_BG_MIN[i]=baseBG[i]; }
   Wire.begin();
   Wire.setClock(100000);
   Wire.setWireTimeout(30000, false);
@@ -1013,15 +912,15 @@ void setup() {
 bool greenReady=false, sampling=false, starting=false;
 unsigned long commandTime, sampleTime;
 byte counts[4];
-int peakRG[4], peakBG[4];
+
 
 void haltRobot() {
   searching = skipBackup = lastSideRight = false;
   stopMotors();
   robotEnabled=starting=sampling=false;
-  escapeMode=ESCAPE_NONE;
+  escapeMask=blockedMask=0;
   escapeActive=false;
-  whiteClearedAt=escapeUntil=0;
+  resetConfirmation();
   ballDirection=0;
 }
 
@@ -1039,7 +938,11 @@ void commands() {
       greenReady=false;
       sampling=true;
       commandTime=sampleTime=millis();
-      for (byte i=0;i<4;i++) counts[i]=peakRG[i]=peakBG[i]=0;
+      for (byte i=0;i<4;i++) {
+        counts[i]=0;
+        minRG[i]=minBG[i]=1000;
+        maxRG[i]=maxBG[i]=0;
+      }
       Serial.println(F("Sampling green. Keep still."));
     }
     if ((c=='a' || c=='A') && !starting && !robotEnabled) {
@@ -1067,26 +970,26 @@ void sampleGreen() {
     if (counts[i]>=24) continue;
     if (!readColor(i)) { done=false; continue; }
     const ColorData &v=color[i];
-    if (!v.green || v.rgRatio<0 || v.bgRatio<0 ||
-        (v.rgRatio>=baseRG[i] && v.bgRatio>=baseBG[i])) {
+    if (v.green<=v.red || v.green<=v.blue) {
       haltRobot();
       Serial.print(SENSOR_NAMES[i]);
-      Serial.println(F(" invalid or white. Check green surface and retry g."));
+      Serial.println(F(" not green. Check green surface and retry g."));
       return;
     }
-    peakRG[i]=max(peakRG[i],v.rgRatio);
-    peakBG[i]=max(peakBG[i],v.bgRatio);
+    minRG[i]=min(minRG[i],v.rgRatio);
+    maxRG[i]=max(maxRG[i],v.rgRatio);
+    minBG[i]=min(minBG[i],v.bgRatio);
+    maxBG[i]=max(maxBG[i],v.bgRatio);
     if (++counts[i]<24) done=false;
   }
   if (!done) return;
   for (byte i=0;i<4;i++) {
-    // Preserve original white detections. Leave 60 ratio units above green.
-    WHITE_RG_MIN[i]=min(baseRG[i],peakRG[i]+60L);
-    WHITE_BG_MIN[i]=min(baseBG[i],peakBG[i]+60L);
-    Serial.print(SENSOR_NAMES[i]);
-    Serial.print(F(" RG/BG thresholds "));
-    Serial.print(WHITE_RG_MIN[i]); Serial.print('/');
-    Serial.println(WHITE_BG_MIN[i]);
+    minRG[i]-=GREEN_MARGIN; maxRG[i]+=GREEN_MARGIN;
+    minBG[i]-=GREEN_MARGIN; maxBG[i]+=GREEN_MARGIN;
+    Serial.print(SENSOR_NAMES[i]); Serial.print(F(" RG range "));
+    Serial.print(minRG[i]); Serial.print('-'); Serial.print(maxRG[i]);
+    Serial.print(F(" BG range "));
+    Serial.print(minBG[i]); Serial.print('-'); Serial.println(maxBG[i]);
   }
   sampling=false;
   greenReady=true;
@@ -1101,7 +1004,6 @@ void loop() {
   if (starting && millis()-commandTime>=START_DELAY) {
     starting=false;
     if (!colorsHealthy()) {
-    searching = false;
       haltRobot();
       Serial.println(F("Color data stale. Stopped. Retry a."));
       return;
@@ -1116,7 +1018,7 @@ void loop() {
   // Stop if sensor readings become stale
   if (!colorsHealthy()) {
     searching = false;
-
+    resetConfirmation();
     stopMotors();
 
     if (now - lastDebug >= DEBUG_INTERVAL) {
@@ -1153,4 +1055,3 @@ void loop() {
     printDebug();
   }
 }
-

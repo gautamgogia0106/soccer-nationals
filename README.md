@@ -2,7 +2,7 @@
 
 [Download the six-page student guide (PDF)](Soccer-Nationals.pdf)
 
-Our robot looks for a ball using six sensors across its front. Four more sensors look down for white lines. When the robot sees a line, it tries to move back onto the green field.
+Our robot looks for a ball using six sensors across its front. Four floor sensors check for the green we taught them. **Only a match counts as playable ground.** The screen calls everything else `WHITE`, even a red or blue strip.
 
 **Calibration means teaching the robot what to expect.** Before a game, we show it what standing still feels like, what the green floor looks like and which way to face.
 
@@ -12,7 +12,7 @@ Our robot looks for a ball using six sensors across its front. Four more sensors
 >
 > These six sensors across the front look for flashes of invisible light from the ball. If the ball is a little to the right, the robot moves forward and right. When the ball is straight ahead, it drives faster to push it.
 >
-> Watch what happens if the ball is ahead but the front floor sensor sees white. The robot backs away, even though that takes it away from the ball. We put the line check first in our code because we want to stay on the field.
+> Watch what happens if the ball is ahead but the front floor sensor sees white. We treat any colour outside our green range like a white line. The robot backs away, even though that takes it away from the ball. We put the line check first in our code because we want to stay on the field.
 >
 > If we lose the ball, the robot pauses, backs up and slides from side to side. It can search without spinning because the wheels have little rollers. A turn sensor helps the robot keep facing the way we aimed it.
 
@@ -32,7 +32,7 @@ Open [final.ino](final/final.ino) to follow along. The words in grey are names y
 |---|---|
 | Did we send **s**? | Stop and wait for another command. |
 | Are the floor readings missing or too old? | Stop until fresh readings arrive. |
-| Is there a white line, or are we still moving away from one? | Finish dealing with the line first. |
+| Does a sensor see something outside its green range, or are we still moving away from one? | Finish dealing with the line first. |
 | Can we see the ball? | Move toward it. |
 | No ball in sight? | Start or continue the search. |
 
@@ -42,20 +42,26 @@ Then it checks again. That is why the robot can change its mind halfway through 
 
 Four colour sensors look down at the front, back, left and right. They all use the same electronic address. A small switch called the TCA9548A lets the Arduino talk to one at a time. Imagine four students with the same name. The switch picks which one gets to answer.
 
-The code tries to read the next sensor every 15 milliseconds. If any reading is more than a quarter of a second old during play, the wheels stop. The robot can start moving again when all four readings are fresh.
+The Arduino tries the next sensor every 5 milliseconds. Each sensor collects light for about 28 milliseconds, so two quick checks may see the same reading. If any reading is over 100 milliseconds old during play, the wheels stop until fresh readings arrive.
 
-`detectWhite()` compares red and blue light with green light. Each sensor has its own two limits. Both comparisons must reach their limits for that sensor to call the floor white.
+**How does the robot recognise green?** Each sensor learns its own range for red compared with green and blue compared with green. Green must be stronger than both other colours, and both comparisons must fit the learned ranges. If either test fails, `detectWhite()` reports a boundary. It does not need to name the colour.
 
 `avoidBoundary()` chooses a way out.
 
-| Where is the white line? | Which way do we go? |
+| Which sensors see a boundary? | Which way do we go? |
 |---|---|
 | Front or back | Back up or go forward, away from the line. |
 | Left or right | Slide to the other side. |
 | Two sides that meet at a corner | Move diagonally away. Front and left together mean back and right. |
 | Two opposite sides | Stop. The two directions disagree. |
 
-Once the line disappears, the robot keeps moving away for **0.2 seconds**. This gives it a little extra room before it chases the ball again.
+**Why remember a corner?** Imagine the front sensor sees a line, then the left sensor sees it too. The robot backs up and slides right. Even if the front sensor sees green first, the robot keeps both directions in memory. If a new reading points the opposite way from a remembered edge, the robot stops while the readings disagree.
+
+**How does it return to play?**
+
+1. All four sensors must report green in **three fresh rounds**. Each sensor waits at least 32 milliseconds between counted readings. A new boundary restarts the count.
+2. After the third round, the robot continues its escape for **250 milliseconds**.
+3. For the next **400 milliseconds**, it blocks moves back toward the remembered edges. After a front escape, a forward-right command becomes a slide to the right. A straight forward command makes it wait. A new boundary still comes first.
 
 ### 3. Find the ball with six sensors
 
@@ -78,7 +84,7 @@ The robot picks the strongest sensor and checks its closest neighbours. Scores b
 | 9 | Far right | Slide right | 185 |
 | 0 | Out of sight | Search | 120 while moving |
 
-These numbers tell the motors how hard to work. The line escape setting is 190. The robot pushes the ball by driving into it. This program has no separate kick command.
+These numbers tell the motors how hard to work. The line escape setting is 210. The robot pushes the ball by driving into it. This program has no separate kick command.
 
 ### 5. Search without spinning
 
@@ -145,7 +151,7 @@ The ball flashes its light. This program measures how much the light changes. Th
 
 1. Check that **all four** floor sensors are over green. Check the front, back, left and right. Avoid white lines and shadows.
 2. Send **g** once. Keep the robot still while it says `Sampling green. Keep still.`
-3. Each sensor takes 24 readings. The robot compares red and blue light with green light. It uses those numbers to help tell green grass from a white line.
+3. Each sensor takes 24 readings. The robot compares red and blue light with green light. It saves the lowest and highest values for each comparison. Green must be the strongest colour during calibration.
 4. Wait for `Green ready. Stopped. Send a to start.` The robot stays still.
 
 There is **no separate white calibration command**. Never put the robot on a white line to teach it green. Test the line sensors using the checks below.
@@ -168,15 +174,19 @@ Ask an adult to help. Secure the robot on a stand so the wheels can spin freely.
 
 | Try this | What to look for |
 |---|---|
-| Slide a white strip under one floor sensor at a time, away from the wheels. | The matching name changes from `GREEN` to `WHITE`. Remove the strip and check it goes back to `GREEN`. Try all four. |
+| Slide a white strip under one floor sensor at a time, away from the wheels. | The matching name changes from `GREEN` to `WHITE`. Remove the strip and check it goes back to `GREEN`. Try all four. Repeat with red and blue strips. |
 | With all four sensors over green, turn the ball off. | Look for `IR:0`. It means the robot cannot see the ball. |
 | Turn the ball on and move it from left to right across the front. | Watch the six numbers after `Last IR strengths A0-A5`. The biggest numbers should move from the A0 end toward A5. A ball straight ahead should give `IR:5`. |
 
 Send **s** before taking the robot off the stand.
 
+### Coach check
+
+The code multiplies each colour ratio by 1,000. `GREEN_MARGIN = 60` adds 60 units at each end of the measured range. If green triggers an escape, first repeat **g** under match lighting. A larger margin accepts more shades. A smaller one rejects more shades. Test several parts of the field, the white line and coloured samples before playing. Similar sensor readings can make different surfaces look alike.
+
 ### If something goes wrong
 
-- **Invalid or white** — Move the named sensor onto green. Check for dirt or shadows. Send **g** again.
+- **Not green** — Move the named sensor onto green. Check for dirt or shadows. Send **g** again.
 - **Green timeout** — The robot could not finish in five seconds. Stop, turn off power and check the sensor wires and channel numbers below.
 - **MPU6050 FAILED or COLOR INIT FAILED** — Turn off power. Ask an adult to check the wires. Restart after fixing them.
 - **The robot sees a ball when there is none** — Check for bright lights. Compare the six numbers with the ball off and on. The current cutoff is **30**. If needed, ask a coach to set `IR_THRESHOLD` above the ball-off numbers and below the strongest ball-on reading at the distance you want. If the numbers overlap, check the sensors and lighting first. Upload the changed sketch and repeat calibration.
