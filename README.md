@@ -4,6 +4,107 @@ Our robot looks for a ball using six sensors across its front. Four more sensors
 
 **Calibration means teaching the robot what to expect.** Before a game, we show it what standing still feels like, what the green floor looks like and which way to face.
 
+## What I would tell the judges
+
+> Our robot is a soccer attacker. Before the game, we point it at the other goal and teach it what the green field looks like. Then an Arduino Mega makes the driving decisions.
+>
+> These six sensors across the front look for flashes of invisible light from the ball. If the ball is a little to the right, the robot moves forward and right. When the ball is straight ahead, it drives faster to push it.
+>
+> Watch what happens if the ball is ahead but the front floor sensor sees white. The robot backs away, even though that takes it away from the ball. We put the line check first in our code because we want to stay on the field.
+>
+> If we lose the ball, the robot pauses, backs up and slides from side to side. It can search without spinning because the wheels have little rollers. A turn sensor helps the robot keep facing the way we aimed it.
+
+**Try pointing to each part as you speak.** Start with the six front sensors, then show a floor sensor, a wheel and the turn sensor.
+
+## How final.ino works, step by step
+
+Open [final.ino](final/final.ino) to follow along. The words in grey are names you can search for in the code.
+
+### 1. Get ready once, then keep checking
+
+`setup()` runs once when we switch on or reset the robot. It stops the wheels, checks the sensors and starts calibration. We send **g** to teach it green. We aim it and send **a**. At the end of the three-second countdown, it remembers which way it is facing.
+
+`loop()` repeats while the robot has power. Each time around, it checks how far the robot has turned and listens for our letters. In a game, it asks these questions in order.
+
+| Question | What happens next? |
+|---|---|
+| Did we send **s**? | Stop and wait for another command. |
+| Are the floor readings missing or too old? | Stop until fresh readings arrive. |
+| Is there a white line, or are we still moving away from one? | Finish dealing with the line first. |
+| Can we see the ball? | Move toward it. |
+| No ball in sight? | Start or continue the search. |
+
+Then it checks again. That is why the robot can change its mind halfway through a move.
+
+### 2. Stay on the field
+
+Four colour sensors look down at the front, back, left and right. They all use the same electronic address. A small switch called the TCA9548A lets the Arduino talk to one at a time. Imagine four students with the same name. The switch picks which one gets to answer.
+
+The code tries to read the next sensor every 15 milliseconds. If any reading is more than a quarter of a second old during play, the wheels stop. The robot can start moving again when all four readings are fresh.
+
+`detectWhite()` compares red and blue light with green light. Each sensor has its own two limits. Both comparisons must reach their limits for that sensor to call the floor white.
+
+`avoidBoundary()` chooses a way out.
+
+| Where is the white line? | Which way do we go? |
+|---|---|
+| Front or back | Back up or go forward, away from the line. |
+| Left or right | Slide to the other side. |
+| Two sides that meet at a corner | Move diagonally away. Front and left together mean back and right. |
+| Two opposite sides | Stop. The two directions disagree. |
+
+Once the line disappears, the robot keeps moving away for **0.2 seconds**. This gives it a little extra room before it chases the ball again.
+
+### 3. Find the ball with six sensors
+
+`readBallDirection()` reads each front sensor 10 times. It takes the biggest reading and subtracts the smallest. This tells us how much the light changed.
+
+**Try the maths.** If a sensor reads as low as 100 and as high as 180, its score is 80. If every score is below 30, the robot says it cannot see the ball.
+
+The robot picks the strongest sensor and checks its closest neighbours. Scores below 30 do not count. A stronger score gets a bigger vote. For example, if the two middle sensors both score 80 and the others score 10, the middle votes balance. The robot chooses straight ahead.
+
+### 4. Pick a move
+
+`attackerLogic()` turns the answer into a wheel command. The number after `IR` in Serial Monitor is a direction code. It does not tell us the distance to the ball.
+
+| IR number | Where the ball seems to be | Robot move | Motor setting |
+|---|---|---|---|
+| 1 | Far left | Slide left | 185 |
+| 3 | A little left | Forward and left | 165 |
+| 5 | Straight ahead | Drive forward to push | 220 |
+| 7 | A little right | Forward and right | 165 |
+| 9 | Far right | Slide right | 185 |
+| 0 | Out of sight | Search | 120 while moving |
+
+These numbers tell the motors how hard to work. The line escape setting is 190. The robot pushes the ball by driving into it. This program has no separate kick command.
+
+### 5. Search without spinning
+
+`searchForBall()` uses a clock. The robot keeps checking for the line and the ball while the clock runs.
+
+1. **Wait 0.3 seconds.** The ball might appear again.
+2. **Back up for 0.7 seconds.** This can bring a ball beside the robot back into view.
+3. **Slide for 0.8 seconds** toward the last side where the ball was seen. If there is no side to remember, start left.
+4. **Slide the other way for 1.6 seconds.** Keep changing sides every 1.6 seconds until the ball is found or a higher rule takes over.
+
+After a line escape, the robot skips the backward step. If it saw a line on the left, it starts the sideways search to the right, and vice versa. When it spots the ball again on clear ground, it goes back to chasing it.
+
+### 6. Make four wheels work together
+
+`moveRobot()` gives each wheel its own speed and direction. The Arduino sends these instructions to motor drivers. The drivers supply power to the motors. The little rollers on the omni wheels let the robot slide sideways. To go diagonally, the code mixes forward and sideways movement.
+
+`getCorrection()` uses the MPU6050 turn sensor. Imagine we aimed straight ahead and a bump turned us 4 degrees. The code asks for a small turn back as we drive. It ignores tiny changes under 1.5 degrees. A bigger turn gets a stronger correction, up to a limit. If any wheel command goes above 230 in either direction, the code scales all four down together.
+
+## Questions the judges might ask
+
+**Can it see the goal?** No. We point it at the goal before the countdown ends. The turn sensor helps it remember that direction. If the robot slides across the field, the goal may no longer be straight ahead.
+
+**Can it see a ball directly behind it?** The six sensors face forward. The robot can miss a ball behind it. Searching gives it another chance to see the ball, but it might still miss it.
+
+**Why does it sometimes turn a little if you said it searches without spinning?** It slides to look for the ball. A small turn while moving helps fix a change in the direction it is facing.
+
+**How can we show that the line rule wins?** With an adult helping, use the stand test below. Put the ball in front, then slide a white strip under the front floor sensor. Watch the front reading change to `WHITE` and the wheels switch from forward to backward. Keep fingers away from the wheels.
+
 ## Pick a program
 
 Open one file at a time in Arduino IDE. Choose **Arduino Mega 2560** as the board.
