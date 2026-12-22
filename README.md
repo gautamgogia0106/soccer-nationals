@@ -1,6 +1,6 @@
 # RoboCup Nationals | Our soccer robot
 
-[Download the six-page student guide (PDF)](Soccer-Nationals.pdf)
+[Download the seven-page student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
 
 Our robot looks for a ball using six sensors across its front. Four floor sensors check for the green we taught them. **Only a match counts as playable ground.** The screen calls everything else `WHITE`, even a red or blue strip.
 
@@ -121,9 +121,25 @@ Open one file at a time in Arduino IDE. Choose **Arduino Mega 2560** as the boar
 |---|---|
 | [individual.ino](individual/individual.ino) | Spins one wheel at a time, both ways. |
 | [movement.ino](movement/movement.ino) | Drives forward, backward, left and right. |
-| [final.ino](final/final.ino) | Plays soccer. Use this one for the steps below. |
+| [ForwardHold.ino](ForwardHold/ForwardHold.ino) | Drives forward automatically using only the turn sensor. See page 7 of the PDF. |
+| [final.ino](final/final.ino) | Plays soccer. Use this one for the game instructions. |
 
-**Both wheel tests start by themselves and repeat.** Put the robot on a steady stand with the wheels off the ground before uploading a test. Keep hands away from the wheels. The letter commands only work in `final.ino`.
+**All three test programs start automatically.** Put the robot on a steady stand with the wheels off the ground before uploading a test. Keep hands away from the wheels. The letter commands only work in `final.ino`.
+
+## ForwardHold test
+
+**No commands. No line detection.** This separate sketch starts driving after calibration, including after upload or reset. The letter `s` cannot stop it. Have an adult ready to switch off motor power. Test on a stand first.
+
+1. Use the same four motor connections shown below. The only sensor needed is the MPU6050 at address `0x68`. Connect SDA to Mega D20 and SCL to D21. Use a common ground and the correct supply and logic levels for your board.
+2. Install **MPU6050_light** in Arduino IDE. Select Mega 2560 and upload [ForwardHold.ino](ForwardHold/ForwardHold.ino) with the wheels raised.
+3. Aim the robot and hold it still through startup. It learns what stillness feels like, saves the direction once and gently speeds up over 0.6 seconds.
+4. For a floor test, switch off power first. Use a clear open area, point the robot in the chosen direction and power it on. Keep clear of the wheels. If it turns farther away from its aim, cut motor power and check wheel directions and the MPU mounting before testing again.
+
+**What I would tell a judge:** “Imagine the robot starts facing a cone. If it turns to the left, the left wheels speed up and the right wheels slow down so it curves back. It remembers which way it was pointing. It cannot see the cone.”
+
+The normal motor setting is 135 out of 255. The code can adjust each side by up to 95. It checks how far the robot has turned and how fast it is turning. This helps it ease off as it comes back. It never commands reverse or sideways movement.
+
+**What it cannot do:** A sideways push can leave the robot on a parallel path. The turn sensor can also drift over time. To set a new heading, switch off, aim again and restart. Upload `final.ino` before playing soccer.
 
 ## Get ready for a game
 
@@ -195,7 +211,7 @@ The code multiplies each colour ratio by 1,000. `GREEN_MARGIN = 60` adds 60 unit
 
 Switch off power before changing wires. The pin numbers come from the code. The motor board layout, power supply and example IR circuit are suggestions. Check the actual parts before connecting them.
 
-### Wheels • all three programs
+### Wheels • all four programs
 
 D means a digital pin on the Mega. Each pair controls one wheel. On both L298N boards, fit the ENA and ENB jumpers to enable the motors. Check wheel direction with the individual test.
 
