@@ -2,15 +2,17 @@
 
 [Download the seven-page student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
 
+> **Automatic start:** Aim the robot and clear its path before switching on, resetting or uploading. With saved green readings it can start on its own, even without a ball. [First setup and restart instructions](#get-ready-for-a-game)
+
 Our robot looks for a ball using six sensors across its front. Four floor sensors check for the green we taught them. **Only a match counts as playable ground.** The screen calls everything else `WHITE`, even a red or blue strip.
 
 **Calibration means teaching the robot what to expect.** Before a game, we show it what standing still feels like, what the green floor looks like and which way to face.
 
 ## What I would tell the judges
 
-> Our robot is a soccer attacker. Before the game, we point it at the other goal and teach it what the green field looks like. Then an Arduino Mega makes the driving decisions.
+> Our robot is a soccer attacker. We teach it the field colour once. It remembers green even after we switch it off. We aim at the other goal before switching it on. Then an Arduino Mega makes the driving decisions.
 >
-> These six sensors across the front look for flashes of invisible light from the ball. If the ball is a little to the right, the robot moves forward and right. When the ball is straight ahead, it drives faster to push it.
+> These six sensors across the front look for flashes of invisible light from the ball. If the ball is a little to the right, the robot moves forward and right. When the signal is strong and straight ahead, we use our fastest push.
 >
 > Watch what happens if the ball is ahead but the front floor sensor sees white. We treat any colour outside our green range like a white line. The robot backs away, even though that takes it away from the ball. We put the line check first in our code because we want to stay on the field.
 >
@@ -24,7 +26,7 @@ Open [final.ino](final/final.ino) to follow along. The words in grey are names y
 
 ### 1. Get ready once, then keep checking
 
-`setup()` runs once when we switch on or reset the robot. It stops the wheels, checks the sensors and starts calibration. We send **g** to teach it green. We aim it and send **a**. At the end of the three-second countdown, it remembers which way it is facing.
+`setup()` runs once when we switch on or reset the robot. It stops the wheels, checks the sensors and starts calibration. It checks the green readings saved in memory. The first time, we send **g** to teach it green. After three fresh rounds of green and a three-second countdown, it remembers which way it is facing and starts by itself.
 
 `loop()` repeats while the robot has power. Each time around, it checks how far the robot has turned and listens for our letters. In a game, it asks these questions in order.
 
@@ -71,37 +73,48 @@ The Arduino tries the next sensor every 5 milliseconds. Each sensor collects lig
 
 The robot picks the strongest sensor and checks its closest neighbours. Scores below 30 do not count. A stronger score gets a bigger vote. For example, if the two middle sensors both score 80 and the others score 10, the middle votes balance. The robot chooses straight ahead.
 
-### 4. Pick a move
+### 4. Check the signal and pick a speed
 
-`attackerLogic()` turns the answer into a wheel command. The number after `IR` in Serial Monitor is a direction code. It does not tell us the distance to the ball.
+One quick flash should not make us chase a ball. We wait for **three scans that agree on direction**, or **two matching strong scans**. Once locked on, two matching scans can change direction. A missed scan stops the wheels. If the same direction returns on the next scan, we can follow it again right away.
 
-| IR number | Where the ball seems to be | Robot move | Motor setting |
-|---|---|---|---|
-| 1 | Far left | Slide left | 185 |
-| 3 | A little left | Forward and left | 165 |
-| 5 | Straight ahead | Drive forward to push | 220 |
-| 7 | A little right | Forward and right | 165 |
-| 9 | Far right | Slide right | 185 |
-| 0 | Out of sight | Search | 120 while moving |
+| IR code | Move |
+|---|---|
+| 1 or 9 | Slide left or right. |
+| 3 or 7 | Go forward and left or forward and right. |
+| 5 | Go straight ahead. |
+| 0 | No confirmed target. Start or continue searching. |
 
-These numbers tell the motors how hard to work. The line escape setting is 210. The robot pushes the ball by driving into it. This program has no separate kick command.
+We smooth the signal so one bright flash has less effect. The new score gets one vote and the old average gets three. The score tells us how strong the flashes are. It cannot tell us the exact distance.
+
+| Smoothed score | Motor setting before steering |
+|---|---|
+| Below 75 with a confirmed ball | 200 to approach |
+| 75 to 159 | 175 for control |
+| 160 or more, off centre | 150 to line up |
+| 160 or more, centred | 230 to push |
+
+For example, if a strong ball moves from the right to the middle, we finish lining up and then push. There is no separate kick command. Search uses 120 and boundary escape uses 210.
 
 ### 5. Search without spinning
 
-`searchForBall()` uses a clock. The robot keeps checking for the line and the ball while the clock runs.
+After losing the ball, we pause for 0.3 seconds. We slide toward the last side we remember, or left if we have no clue. Each row shows one trip out, across to the other side and back toward the middle. The times are in seconds.
 
-1. **Wait 0.3 seconds.** The ball might appear again.
-2. **Back up for 0.7 seconds.** This can bring a ball beside the robot back into view.
-3. **Slide for 0.8 seconds** toward the last side where the ball was seen. If there is no side to remember, start left.
-4. **Slide the other way for 1.6 seconds.** Keep changing sides every 1.6 seconds until the ball is found or a higher rule takes over.
+| Sweep | Back up first | Slide out | Slide across | Return |
+|---|---:|---:|---:|---:|
+| Small | 0.5 | 0.6 | 1.2 | 0.6 |
+| Medium | 0.3 | 0.9 | 1.8 | 0.9 |
+| Wide | 0.3 | 1.2 | 2.4 | 1.2 |
+| Repeat wide | 0 | 1.2 | 2.4 | 1.2 |
 
-After a line escape, the robot skips the backward step. If it saw a line on the left, it starts the sideways search to the right, and vice versa. When it spots the ball again on clear ground, it goes back to chasing it.
+The robot keeps checking for the ball and the boundary. After a boundary escape, it skips the backward steps until it finds the ball again. The rear sensor sees floor colour, so it cannot tell whether another robot is behind us.
 
-### 6. Make four wheels work together
+### 6. Keep facing the same way
 
-`moveRobot()` gives each wheel its own speed and direction. The Arduino sends these instructions to motor drivers. The drivers supply power to the motors. The little rollers on the omni wheels let the robot slide sideways. To go diagonally, the code mixes forward and sideways movement.
+The wheels have little rollers. The motor drivers can move the wheels at different speeds so we can slide sideways or move diagonally.
 
-`getCorrection()` uses the MPU6050 turn sensor. Imagine we aimed straight ahead and a bump turned us 4 degrees. The code asks for a small turn back as we drive. It ignores tiny changes under 1.5 degrees. A bigger turn gets a stronger correction, up to a limit. If any wheel command goes above 230 in either direction, the code scales all four down together.
+Our **PD steering** asks two questions. **P** asks how far we have turned from our aim. **D** asks how fast we are turning. If a bump turns us left, we steer right. As we turn back, the second check helps us slow the turn so we do not swing too far.
+
+For coaches, the starting gains are `KP = 4.5` and `KD = 0.35`. Correction is limited to 95. It switches off when the error is below 0.7 degrees and the turn rate is below 2 degrees per second. Wheel commands scale together if any exceeds 230.
 
 ## Questions the judges might ask
 
@@ -143,50 +156,32 @@ The normal motor setting is 135 out of 255. The code can adjust each side by up 
 
 ## Get ready for a game
 
-Install **MPU6050_light** in the Arduino IDE Library Manager. Turn the ball off. Put the robot on a flat green part of the field. Upload `final.ino` and open **Serial Monitor**. Set its speed to **115200 baud**.
+Choose **Arduino Mega 2560** in Arduino IDE. Install **MPU6050_light** in Library Manager. Upload [final.ino](final/final.ino) with the wheels raised. Use Serial Monitor at **115200 baud**. Opening the monitor can reset the Mega.
 
-To send a command, type one letter and press Enter.
+### First time or a new field
 
-| Letter | What happens |
+1. Aim at the other goal. Put all four floor sensors over clean green at their normal height. Keep the ball off or covered and the robot still. The MPU6050 learns what standing still feels like. Each ball sensor takes 32 background readings. Flash mode uses changes in light.
+2. With no saved green settings, the robot waits. If changing fields, send **s** to stop before teaching the new green. Keep the wheels clear during setup.
+3. Send **g** once. Keep still while each floor sensor takes 24 readings. Green must be stronger than red and blue. The robot saves the ranges in EEPROM, a memory that works without power. There is no white calibration step.
+4. Look for `Green stored in EEPROM.` The robot checks the floor and starts automatically. Turn the ball on after IR calibration. **Do not wait for another start command.**
+
+### Next game on the same field
+
+Aim first and turn on the power switch. Leave the robot still during startup. The Mega loads the saved ranges and checks all four sensors. It needs three fresh rounds of green within two seconds. The floor must stay green during the three-second countdown. At `AUTO`, it locks its aim and starts playing. **No g or a is needed when those checks pass.**
+
+| Letter | When to use it |
 |---|---|
-| **g** | Stop and learn the green floor. |
-| **a** | Start playing after three seconds. |
-| **s** | Stop the robot or cancel the countdown. |
+| **s** | Stop or cancel the countdown. It stays stopped until a retry, new calibration or reset. |
+| **a** | Retry the green check after a stop or blocked start. This cannot skip the check. |
+| **g** | Learn a new field or lighting condition. A successful calibration starts the checks automatically. |
 
-### 1. Let the robot learn what still feels like
+If startup is blocked, check the floor and sensor height. Send **a** to retry or **g** to relearn the surface. If you stopped during calibration, repeat **g**. If saving fails, the new ranges work only until power is lost. A restart may load older settings.
 
-When you see `Calibrating MPU6050...`, leave the robot flat and still. The MPU6050 is the sensor that tells the robot when it turns. Moving it now can make it think it is turning later. If you bump it, press Reset and start again.
-
-### 2. Keep the ball off
-
-The six front sensors look for invisible light called infrared, or IR. The robot takes 32 readings from each sensor with the ball off. Wait for `IR calibration done` and then `STOPPED`. You do not need to type anything yet.
-
-The ball flashes its light. This program measures how much the light changes. The startup readings are saved for steady light mode. They do **not** set the flash level needed to spot the ball.
-
-### 3. Teach the robot green with **g**
-
-1. Check that **all four** floor sensors are over green. Check the front, back, left and right. Avoid white lines and shadows.
-2. Send **g** once. Keep the robot still while it says `Sampling green. Keep still.`
-3. Each sensor takes 24 readings. The robot compares red and blue light with green light. It saves the lowest and highest values for each comparison. Green must be the strongest colour during calibration.
-4. Wait for `Green ready. Stopped. Send a to start.` The robot stays still.
-
-There is **no separate white calibration command**. Never put the robot on a white line to teach it green. Test the line sensors using the checks below.
-
-### 4. Aim and start with **a**
-
-Point the front at the other team's goal. Turn the ball on. Make sure the path is clear. Send **a** and leave the robot facing the goal. At the end of three seconds, it remembers that direction and shows `AUTO`.
-
-**The robot can move even when it cannot see the ball.** It may back up and slide sideways to search. Send **s** to stop. After a normal stop, you can aim again and send **a**. If you stopped during green calibration, repeat **g** first.
-
-### 5. Know when to start over
-
-- **New floor or different lighting?** Stop and send **g** again on green.
-- **Reset or power turned off?** Repeat steps 1–4. The robot forgets its settings.
-- **Need to repeat the stillness or ball check?** Turn off the ball, press Reset and repeat steps 1–4.
+The sketch reserves the last 128 bytes of Mega EEPROM for two copies with a checksum. It tries the newest valid copy first. The heading and ball readings are measured again at each startup.
 
 ## Check the sensors before a match
 
-Ask an adult to help. Secure the robot on a stand so the wheels can spin freely. Keep the floor sensors close to a green sample at their usual height. Use **g**, then **a**. Watch Serial Monitor while the robot is in `AUTO`.
+Ask an adult to help. Secure the robot on a stand so the wheels can spin freely. Keep the floor sensors close to a green sample at their usual height. Let the robot start on saved green or send **g** if needed. Watch Serial Monitor while the robot is in `AUTO`.
 
 | Try this | What to look for |
 |---|---|
@@ -197,6 +192,8 @@ Ask an adult to help. Secure the robot on a stand so the wheels can spin freely.
 Send **s** before taking the robot off the stand.
 
 ### Coach check
+
+In Serial Monitor, `Peak` is the latest ball signal, `Avg` is the smoothed score, and `AttackPWM` is the chosen attack setting before steering. Check `IR_MEDIUM` (75) and `IR_STRONG` (160) against your ball and lighting. These are starting values.
 
 The code multiplies each colour ratio by 1,000. `GREEN_MARGIN = 60` adds 60 units at each end of the measured range. If green triggers an escape, first repeat **g** under match lighting. A larger margin accepts more shades. A smaller one rejects more shades. Test several parts of the field, the white line and coloured samples before playing. Similar sensor readings can make different surfaces look alike.
 

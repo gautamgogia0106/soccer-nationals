@@ -1,8 +1,12 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <EEPROM.h>
+#include <util/crc16.h>
 #include <MPU6050_light.h>
 #include <math.h>
+
+struct GreenRecord; // Arduino generates function declarations above the first function.
 
 // =====================================
 // ROBOCUP SOCCER 2V2 ATTACKER
@@ -38,9 +42,13 @@ const int FL_FORWARD = 1;
 // SPEED SETTINGS
 // =====================================
 
-const int APPROACH_SPEED = 165;
-const int STRAFE_SPEED   = 185;
-const int ATTACK_SPEED   = 220;
+// IR scores are peak-to-peak ADC counts, not a distance measurement.
+const int IR_MEDIUM = 75;
+const int IR_STRONG = 160;
+const int WEAK_PWM = 200;
+const int MEDIUM_PWM = 175;
+const int ALIGN_PWM = 150;
+const int PUSH_PWM = 230;
 const int ESCAPE_SPEED   = 210;
 const int MAX_SPEED      = 230;
 
@@ -52,10 +60,11 @@ MPU6050 mpu(Wire);
 
 float targetHeading = 0;
 
-const float HEADING_KP = 5.0;
-const float HEADING_DEADBAND = 1.5;
+const float HEADING_KP = 4.5f;
+const float HEADING_KD = 0.35f;
+const float HEADING_DEADBAND = 0.7f;
 
-const int MAX_CORRECTION = 55;
+const int MAX_CORRECTION = 95;
 const int CORRECTION_SIGN = -1;
 
 // =====================================
@@ -226,18 +235,12 @@ int getCorrection() {
     targetHeading - mpu.getAngleZ()
   );
 
-  if (fabs(error) < HEADING_DEADBAND)
-    return 0;
-
-  int correction = (int)(
-    error * HEADING_KP * CORRECTION_SIGN
-  );
-
-  return constrain(
-    correction,
-    -MAX_CORRECTION,
-    MAX_CORRECTION
-  );
+  // Rate feedback damps a turn without differentiating wrapped angles.
+  float rate = mpu.getGyroZ();
+  if (fabs(error)<HEADING_DEADBAND && fabs(rate)<2.0f) return 0;
+  int correction = (int)(CORRECTION_SIGN *
+                         (HEADING_KP*error - HEADING_KD*rate));
+  return constrain(correction, -MAX_CORRECTION, MAX_CORRECTION);
 }
 
 // =====================================
@@ -597,6 +600,7 @@ void calibrateIR() {
   Serial.println("IR calibration done");
 }
 
+int rawPeak=0;
 int readBallDirection() {
   int peak = 0, best = 0;
   for (byte i=0; i<6; ++i) {
@@ -615,6 +619,7 @@ int readBallDirection() {
       best=i;
     }
   }
+  rawPeak=peak;
   if (peak<IR_THRESHOLD) return 0;
   // Only interpolate around the strongest receiver.
   int total=0;
@@ -685,78 +690,101 @@ bool avoidBoundary() {
 
 const int SEARCH_SPEED = 120;
 const unsigned long SEARCH_WAIT_MS = 300;
-const unsigned long SEARCH_BACK_MS = 700;
-const unsigned long SEARCH_SWEEP_MS = 1600;
-bool searching = false;
-bool lastSideRight = false;
-bool skipBackup = false;
-unsigned long lostAt = 0;
+const unsigned long SEARCH_BACK_MS = 500;
+const unsigned long STEP_BACK_MS = 300;
+const unsigned long SEARCH_RADII_MS[] = {600, 900, 1200};
+const byte SEARCH_LEVELS = sizeof(SEARCH_RADII_MS)/sizeof(SEARCH_RADII_MS[0]);
+bool searching=false, lastSideRight=false, skipBackup=false;
+unsigned long lostAt=0;
+int candidate=0, filteredPeak=0, attackPWM=0;
+byte votes=0, strongVotes=0, misses=0;
 
+void resetTracking() {
+  candidate=ballDirection=filteredPeak=rawPeak=attackPWM=0;
+  votes=strongVotes=misses=0;
+  searching=false;
+}
+
+// Confirm matching scans. Once locked, require two votes to change sector.
+// Stop on a missing scan, but keep the lock through one brief dropout.
+int confirmBall(int raw, int peak) {
+  if (!raw) {
+    candidate=votes=strongVotes=0;
+    if (misses<2) ++misses;
+    if (misses>=2) filteredPeak=0;
+    return 0;
+  }
+  bool resume = misses==1 && filteredPeak>0 && raw==ballDirection;
+  misses=0;
+  if (candidate!=raw) {
+    candidate=raw;
+    votes=strongVotes=0;
+  }
+  if (votes<3) ++votes;
+  if (peak<IR_STRONG) strongVotes=0;
+  else if (strongVotes<2) ++strongVotes;
+
+  if (ballDirection && filteredPeak) {
+    if (raw!=ballDirection && votes<2) return ballDirection;
+  } else if (!resume && votes<3 && strongVotes<2) {
+    return 0;
+  }
+  filteredPeak=filteredPeak ? (3L*filteredPeak+peak+2)/4 : peak;
+  return raw;
+}
+
+int chooseAttackPWM(int direction, int peak) {
+  if (peak<IR_MEDIUM) return WEAK_PWM;
+  if (peak<IR_STRONG) return MEDIUM_PWM;
+  return direction==5 ? PUSH_PWM : ALIGN_PWM;
+}
+
+// Search in expanding timed sideways sweeps.
+// Each sweep starts and ends near its midpoint. No deliberate yaw command.
+// The rear sensor sees field colour only, not obstacles or free distance.
 void searchForBall() {
-  unsigned long now = millis();
+  unsigned long now=millis();
   if (!searching) {
-    searching = true;
-    lostAt = now;
+    searching=true;
+    lostAt=now;
   }
-  unsigned long elapsed = now - lostAt;
-  if (elapsed < SEARCH_WAIT_MS) {
-    stopMotors();
-    return;
-  }
-  elapsed -= SEARCH_WAIT_MS;
-  if (!skipBackup) {
-    if (elapsed < SEARCH_BACK_MS) {
-      backward(SEARCH_SPEED);
+  unsigned long t=now-lostAt;
+  if (t<SEARCH_WAIT_MS) { stopMotors(); return; }
+  t-=SEARCH_WAIT_MS;
+  for (byte i=0; i<SEARCH_LEVELS; ++i) {
+    if (!skipBackup) {
+      unsigned long backTime = i==0 ? SEARCH_BACK_MS : STEP_BACK_MS;
+      if (t<backTime) { backward(SEARCH_SPEED); return; }
+      t-=backTime;
+    }
+    unsigned long radius=SEARCH_RADII_MS[i];
+    // Repeat only the widest sweep. Do not keep backing up.
+    if (i==SEARCH_LEVELS-1) t%=4*radius;
+    if (t<4*radius) {
+      bool firstSide=(t<radius || t>=3*radius);
+      if (firstSide==lastSideRight) strafeRight(SEARCH_SPEED);
+      else strafeLeft(SEARCH_SPEED);
       return;
     }
-    elapsed -= SEARCH_BACK_MS;
+    t-=4*radius;
   }
-  // Start halfway through a sweep, then alternate full sweeps.
-  unsigned long phase = (elapsed + SEARCH_SWEEP_MS / 2) % (2 * SEARCH_SWEEP_MS);
-  if ((phase < SEARCH_SWEEP_MS) == lastSideRight)
-    strafeRight(SEARCH_SPEED);
-  else
-    strafeLeft(SEARCH_SPEED);
 }
 
 void attackerLogic(int direction) {
-  if (direction == 0) {
-    searchForBall();
-    return;
-  }
-  searching = skipBackup = false;
-  if (direction != 5) lastSideRight = direction > 5;
-
+  attackPWM=0;
+  if (!direction) { searchForBall(); return; }
+  searching=skipBackup=false;
+  if (direction!=5) lastSideRight=direction>5;
+  attackPWM=chooseAttackPWM(direction,filteredPeak);
+  // Split the wheel budget across diagonal axes before yaw correction.
+  int side=attackPWM/2;
   switch (direction) {
-
-    case 1:
-    case 2:
-      strafeLeft(STRAFE_SPEED);
-      break;
-
-    case 3:
-    case 4:
-      forwardLeft(APPROACH_SPEED);
-      break;
-
-    case 5:
-      forward(ATTACK_SPEED);
-      break;
-
-    case 6:
-    case 7:
-      forwardRight(APPROACH_SPEED);
-      break;
-
-    case 8:
-    case 9:
-      strafeRight(STRAFE_SPEED);
-      break;
-
-    case 0:
-    default:
-      stopMotors();
-      break;
+    case 1: strafeLeft(attackPWM); break;
+    case 3: moveRobot(attackPWM-side,-side); break;
+    case 5: forward(attackPWM); break;
+    case 7: moveRobot(attackPWM-side,side); break;
+    case 9: strafeRight(attackPWM); break;
+    default: stopMotors(); break;
   }
 }
 
@@ -770,6 +798,9 @@ void printDebug() {
   for (byte i=0;i<6;i++) { Serial.print(strength[i]); Serial.print(" "); }
   Serial.print("IR:");
   Serial.print(ballDirection);
+  Serial.print(F(" Peak:")); Serial.print(rawPeak);
+  Serial.print(F(" Avg:")); Serial.print(filteredPeak);
+  Serial.print(F(" AttackPWM:")); Serial.print(attackPWM);
 
   Serial.print(" | YAW:");
   Serial.print(mpu.getAngleZ());
@@ -810,6 +841,110 @@ void printDebug() {
 // =====================================
 // SETUP
 // =====================================
+
+bool greenReady=false, sampling=false, starting=false;
+bool autoCheck=false;
+unsigned long checkStarted=0, checkStamp[4];
+byte checkRounds=0, checkMask=0;
+
+void armGreenCheck() {
+  autoCheck=true;
+  checkStarted=millis();
+  checkRounds=checkMask=0;
+  for (byte i=0;i<4;i++) checkStamp[i]=colorUpdated[i];
+  Serial.println(F("Checking green for automatic start. s cancels."));
+}
+
+bool onGreen() {
+  if (!colorsHealthy()) return false;
+  for (byte i=0;i<4;i++) if (color[i].white) return false;
+  return true;
+}
+
+// Two 64-byte slots at the end of Mega EEPROM. Store final ranges once,
+// after a complete g command. Write the commit marker last.
+const byte GREEN_VALID=0xA5;
+const byte GREEN_VERSION=1;
+const int SLOT_SIZE=64;
+struct GreenRecord {
+  uint32_t sequence;
+  int16_t bounds[4][4];
+  uint16_t margin;
+  byte version;
+  byte sensorChannels[4];
+  uint16_t checksum;
+};
+static_assert(sizeof(GreenRecord)+1<=SLOT_SIZE, "Green record too large");
+int activeSlot=-1;
+uint32_t savedSequence=0;
+
+int greenAddress(int slot) {
+  return EEPROM.length()-2*SLOT_SIZE+slot*SLOT_SIZE;
+}
+
+uint16_t greenCRC(const GreenRecord &r) {
+  uint16_t crc=0xFFFF;
+  const byte *data=(const byte*)&r;
+  for (size_t i=0;i<offsetof(GreenRecord,checksum);++i)
+    crc=_crc16_update(crc,data[i]);
+  return crc;
+}
+
+bool readGreenSlot(int slot, GreenRecord &r) {
+  int addr=greenAddress(slot);
+  if (EEPROM.read(addr)!=GREEN_VALID) return false;
+  EEPROM.get(addr+1,r);
+  if (r.version!=GREEN_VERSION || r.margin!=GREEN_MARGIN ||
+      r.checksum!=greenCRC(r)) return false;
+  for (byte i=0;i<4;i++) {
+    if (r.sensorChannels[i]!=CHANNELS[i]) return false;
+    for (byte j=0;j<4;j+=2) {
+      int lo=r.bounds[i][j], hi=r.bounds[i][j+1];
+      if (lo < -GREEN_MARGIN || hi>1000+GREEN_MARGIN ||
+          hi-lo<2*GREEN_MARGIN) return false;
+    }
+  }
+  return true;
+}
+
+bool loadGreen() {
+  GreenRecord r;
+  for (int slot=0;slot<2;slot++) {
+    if (!readGreenSlot(slot,r)) continue;
+    if (activeSlot>=0 && (int32_t)(r.sequence-savedSequence)<=0) continue;
+    for (byte i=0;i<4;i++) {
+      minRG[i]=r.bounds[i][0]; maxRG[i]=r.bounds[i][1];
+      minBG[i]=r.bounds[i][2]; maxBG[i]=r.bounds[i][3];
+    }
+    activeSlot=slot;
+    savedSequence=r.sequence;
+  }
+  return activeSlot>=0;
+}
+
+bool saveGreen() {
+  GreenRecord r={}, old;
+  r.version=GREEN_VERSION;
+  r.margin=GREEN_MARGIN;
+  r.sequence=savedSequence+1;
+  for (byte i=0;i<4;i++) {
+    r.sensorChannels[i]=CHANNELS[i];
+    r.bounds[i][0]=minRG[i]; r.bounds[i][1]=maxRG[i];
+    r.bounds[i][2]=minBG[i]; r.bounds[i][3]=maxBG[i];
+  }
+  if (activeSlot>=0 && readGreenSlot(activeSlot,old) &&
+      !memcmp(old.bounds,r.bounds,sizeof(r.bounds))) return true;
+  r.checksum=greenCRC(r);
+  int slot=(activeSlot==0 ? 1 : 0);
+  int addr=greenAddress(slot);
+  EEPROM.update(addr,0);
+  EEPROM.put(addr+1,r);
+  EEPROM.update(addr,GREEN_VALID);
+  if (!readGreenSlot(slot,old) || memcmp(&old,&r,sizeof(r))) return false;
+  activeSlot=slot;
+  savedSequence=r.sequence;
+  return true;
+}
 
 void setup() {
 
@@ -905,19 +1040,22 @@ void setup() {
   }
 
   calibrateIR();
-  while (Serial.available()) Serial.read();
-  Serial.println(F("STOPPED. g = calibrate green, a = auto, s = stop"));
+  greenReady=loadGreen();
+  if (greenReady) Serial.println(F("Green loaded from EEPROM. Keep clear."));
+  else Serial.println(F("No valid green profile. Send g on green first."));
+  if (greenReady) armGreenCheck();
 }
 
-bool greenReady=false, sampling=false, starting=false;
+
 unsigned long commandTime, sampleTime;
 byte counts[4];
 
 
 void haltRobot() {
-  searching = skipBackup = lastSideRight = false;
+  resetTracking();
+  skipBackup = lastSideRight = false;
   stopMotors();
-  robotEnabled=starting=sampling=false;
+  robotEnabled=starting=sampling=autoCheck=false;
   escapeMask=blockedMask=0;
   escapeActive=false;
   resetConfirmation();
@@ -945,14 +1083,12 @@ void commands() {
       }
       Serial.println(F("Sampling green. Keep still."));
     }
-    if ((c=='a' || c=='A') && !starting && !robotEnabled) {
+    if ((c=='a' || c=='A') && !starting && !robotEnabled && !autoCheck) {
       if (!greenReady) {
         Serial.println(F("Finish g calibration first."));
         continue;
       }
-      starting=true;
-      commandTime=millis();
-      Serial.println(F("Auto in 3 seconds. s cancels."));
+      armGreenCheck();
     }
   }
 }
@@ -992,8 +1128,11 @@ void sampleGreen() {
     Serial.print(minBG[i]); Serial.print('-'); Serial.println(maxBG[i]);
   }
   sampling=false;
+  if (saveGreen()) Serial.println(F("Green stored in EEPROM."));
+  else Serial.println(F("EEPROM save failed. Current calibration in RAM only."));
   greenReady=true;
-  Serial.println(F("Green ready. Stopped. Send a to start."));
+  Serial.println(F("Green ready."));
+  armGreenCheck();
 }
 
 void loop() {
@@ -1001,13 +1140,44 @@ void loop() {
   commands();
   if (sampling) { sampleGreen(); return; }
   updateColorSensors();
-  if (starting && millis()-commandTime>=START_DELAY) {
-    starting=false;
-    if (!colorsHealthy()) {
+  if (autoCheck) {
+    // Only count reads taken after the calibration ranges were loaded.
+    if (millis()-checkStarted>=2000UL) {
       haltRobot();
-      Serial.println(F("Color data stale. Stopped. Retry a."));
+      Serial.println(F("Start blocked. Check field. g recalibrates, a retries."));
       return;
     }
+    if (!onGreen()) {
+      checkRounds=checkMask=0;
+      for (byte i=0;i<4;i++) checkStamp[i]=colorUpdated[i];
+      return;
+    }
+    for (byte i=0;i<4;i++) {
+      if (!(checkMask & (1<<i)) &&
+          colorUpdated[i]-checkStamp[i]>=SAMPLE_GAP_MS) {
+        checkStamp[i]=colorUpdated[i];
+        checkMask |= 1<<i;
+      }
+    }
+    if (checkMask==15) {
+      checkMask=0;
+      if (++checkRounds==3) {
+        autoCheck=false;
+        starting=true;
+        commandTime=millis();
+        Serial.println(F("All green. Auto in 3 seconds. s cancels."));
+      }
+    }
+    return;
+  }
+  if (starting) {
+    if (!onGreen()) {
+      haltRobot();
+      Serial.println(F("Start cancelled. Check green. a retries, g recalibrates."));
+      return;
+    }
+    if (millis()-commandTime<START_DELAY) return;
+    starting=false;
     targetHeading=mpu.getAngleZ();
     robotEnabled=true;
     Serial.println(F("AUTO"));
@@ -1017,7 +1187,7 @@ void loop() {
 
   // Stop if sensor readings become stale
   if (!colorsHealthy()) {
-    searching = false;
+    resetTracking();
     resetConfirmation();
     stopMotors();
 
@@ -1037,14 +1207,21 @@ void loop() {
   // PRIORITY 2: Avoid white boundary
   if (avoidBoundary()) {
     // After escape, avoid backing straight into the line again.
-    searching = false;
+    resetTracking();
     skipBackup = true;
     if (color[LEFT].white != color[RIGHT].white)
       lastSideRight = color[LEFT].white;
   } else {
 
     // PRIORITY 3: Track the ball
-    ballDirection = readBallDirection();
+    int raw=readBallDirection();
+    int confirmed=confirmBall(raw,rawPeak);
+    if (confirmed) ballDirection=confirmed;
+    else if (!raw && misses==1 && ballDirection) {
+      attackPWM=0;
+      stopMotors();
+      return;
+    } else ballDirection=0;
 
     attackerLogic(ballDirection);
   }
