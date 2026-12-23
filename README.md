@@ -4,6 +4,10 @@
 
 > **Automatic start:** Aim the robot and clear its path before switching on, resetting or uploading. With saved green readings it can start on its own, even without a ball. [First setup and restart instructions](#get-ready-for-a-game)
 
+<a href="Soccer-Nationals-QR.png"><img src="Soccer-Nationals-QR.png" width="220" alt="QR code for the RoboCup Nationals soccer robot GitHub repository"></a>
+
+Scan to open the code, wiring diagrams and student guide on your phone. [Download the full-size QR code](https://raw.githubusercontent.com/gautamgogia0106/soccer-nationals/main/Soccer-Nationals-QR.png).
+
 Our robot looks for a ball using six sensors across its front. Four floor sensors check for the green we taught them. **Only a match counts as playable ground.** The screen calls everything else `WHITE`, even a red or blue strip.
 
 **Calibration means teaching the robot what to expect.** Before a game, we show it what standing still feels like, what the green floor looks like and which way to face.
