@@ -1,6 +1,30 @@
-# RoboCup Nationals | Our soccer robot
+# RoboCup Nationals | Our soccer robots
 
-[Download the seven-page student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
+[Download the Robot 1 student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
+
+## Choose your robot
+
+**[Robot 1](Robot1/)** uses the original wiring. The soccer instructions, sensor diagrams and PDF below describe Robot 1.
+
+**[Robot 2](Robot2/)** has different left motor connections. Both tests start at full power after two seconds and repeat. Raise the wheels before uploading. Switch off motor power to stop.
+
+| Robot 2 sketch | What it tests |
+|---|---|
+| [Robot2Individual.ino](Robot2/Robot2Individual/Robot2Individual.ino) | Runs each motor in both directions. Start here. |
+| [Robot2Movement.ino](Robot2/Robot2Movement/Robot2Movement.ino) | Forward, backward, slide left, slide right. Each move lasts three seconds. |
+
+### Robot 2 motor wiring
+
+| Wheel | L298N board | Inputs | Mega pins in order | Direction |
+|---|---|---|---|---|
+| Front right | Right | IN1, IN2 | D4, D5 | Normal |
+| Back right | Right | IN3, IN4 | D3, D2 | Normal |
+| Back left | Left | IN1, IN2 | D45, D44 | Normal |
+| Front left | Left | IN3, IN4 | D11, D10 | Reversed in code |
+
+Keep the front-left wires in the order shown. Both sketches already reverse this motor. Use Serial Monitor at 115200 baud to see each test step.
+
+## Robot 1 soccer guide
 
 > **Automatic start:** Aim the robot and clear its path before switching on, resetting or uploading. With saved green readings it can start on its own, even without a ball. [First setup and restart instructions](#get-ready-for-a-game)
 
@@ -26,7 +50,7 @@ Our robot looks for a ball using six sensors across its front. Four floor sensor
 
 ## How final.ino works, step by step
 
-Open [final.ino](final/final.ino) to follow along. The words in grey are names you can search for in the code.
+Open [final.ino](Robot1/final/final.ino) to follow along. The words in grey are names you can search for in the code.
 
 ### 1. Get ready once, then keep checking
 
@@ -130,16 +154,16 @@ For coaches, the starting gains are `KP = 4.5` and `KD = 0.35`. Correction is li
 
 **How can we show that the line rule wins?** With an adult helping, use the stand test below. Put the ball in front, then slide a white strip under the front floor sensor. Watch the front reading change to `WHITE` and the wheels switch from forward to backward. Keep fingers away from the wheels.
 
-## Pick a program
+## Pick a program for Robot 1
 
 Open one file at a time in Arduino IDE. Choose **Arduino Mega 2560** as the board.
 
 | File | What it does |
 |---|---|
-| [individual.ino](individual/individual.ino) | Spins one wheel at a time, both ways. |
-| [movement.ino](movement/movement.ino) | Drives forward, backward, left and right. |
-| [ForwardHold.ino](ForwardHold/ForwardHold.ino) | Drives forward automatically using only the turn sensor. See page 7 of the PDF. |
-| [final.ino](final/final.ino) | Plays soccer. Use this one for the game instructions. |
+| [individual.ino](Robot1/individual/individual.ino) | Spins one wheel at a time, both ways. |
+| [movement.ino](Robot1/movement/movement.ino) | Drives forward, backward, left and right. |
+| [ForwardHold.ino](Robot1/ForwardHold/ForwardHold.ino) | Drives forward automatically using only the turn sensor. See page 7 of the PDF. |
+| [final.ino](Robot1/final/final.ino) | Plays soccer. Use this one for the game instructions. |
 
 **All three test programs start automatically.** Put the robot on a steady stand with the wheels off the ground before uploading a test. Keep hands away from the wheels. The letter commands only work in `final.ino`.
 
@@ -148,7 +172,7 @@ Open one file at a time in Arduino IDE. Choose **Arduino Mega 2560** as the boar
 **No commands. No line detection.** This separate sketch starts driving after calibration, including after upload or reset. The letter `s` cannot stop it. Have an adult ready to switch off motor power. Test on a stand first.
 
 1. Use the same four motor connections shown below. The only sensor needed is the MPU6050 at address `0x68`. Connect SDA to Mega D20 and SCL to D21. Use a common ground and the correct supply and logic levels for your board.
-2. Install **MPU6050_light** in Arduino IDE. Select Mega 2560 and upload [ForwardHold.ino](ForwardHold/ForwardHold.ino) with the wheels raised.
+2. Install **MPU6050_light** in Arduino IDE. Select Mega 2560 and upload [ForwardHold.ino](Robot1/ForwardHold/ForwardHold.ino) with the wheels raised.
 3. Aim the robot and hold it still through startup. It learns what stillness feels like, saves the direction once and gently speeds up over 0.6 seconds.
 4. For a floor test, switch off power first. Use a clear open area, point the robot in the chosen direction and power it on. Keep clear of the wheels. If it turns farther away from its aim, cut motor power and check wheel directions and the MPU mounting before testing again.
 
@@ -160,7 +184,7 @@ The normal motor setting is 135 out of 255. The code can adjust each side by up 
 
 ## Get ready for a game
 
-Choose **Arduino Mega 2560** in Arduino IDE. Install **MPU6050_light** in Library Manager. Upload [final.ino](final/final.ino) with the wheels raised. Use Serial Monitor at **115200 baud**. Opening the monitor can reset the Mega.
+Choose **Arduino Mega 2560** in Arduino IDE. Install **MPU6050_light** in Library Manager. Upload [final.ino](Robot1/final/final.ino) with the wheels raised. Use Serial Monitor at **115200 baud**. Opening the monitor can reset the Mega.
 
 ### First time or a new field
 
@@ -212,7 +236,7 @@ The code multiplies each colour ratio by 1,000. `GREEN_MARGIN = 60` adds 60 unit
 
 Switch off power before changing wires. The pin numbers come from the code. The motor board layout, power supply and example IR circuit are suggestions. Check the actual parts before connecting them.
 
-### Wheels • all four programs
+### Wheels • Robot 1 only
 
 D means a digital pin on the Mega. Each pair controls one wheel. On both L298N boards, fit the ENA and ENB jumpers to enable the motors. Check wheel direction with the individual test.
 
