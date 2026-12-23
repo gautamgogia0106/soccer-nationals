@@ -2,29 +2,11 @@
 
 [Download the Robot 1 student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
 
-## Choose your robot
+## Shared motor wiring
 
-**[Robot 1](Robot1/)** uses the original wiring. The soccer instructions, sensor diagrams and PDF below describe Robot 1.
+Both robots now use the [Robot 1 pin layout](Robot1/). Start with the individual motor test on a stand. Check each wheel’s direction before driving, especially the front-left wheel on Robot 2. Matching pin numbers alone does not guarantee matching motor polarity.
 
-**[Robot 2](Robot2/)** has different left motor connections. Both tests start at full power after two seconds and repeat. Raise the wheels before uploading. Switch off motor power to stop.
-
-| Robot 2 sketch | What it tests |
-|---|---|
-| [Robot2Individual.ino](Robot2/Robot2Individual/Robot2Individual.ino) | Runs each motor in both directions. Start here. |
-| [Robot2Movement.ino](Robot2/Robot2Movement/Robot2Movement.ino) | Forward, backward, slide left, slide right. Each move lasts three seconds. |
-
-### Robot 2 motor wiring
-
-| Wheel | L298N board | Inputs | Mega pins in order | Direction |
-|---|---|---|---|---|
-| Front right | Right | IN1, IN2 | D4, D5 | Normal |
-| Back right | Right | IN3, IN4 | D3, D2 | Normal |
-| Back left | Left | IN1, IN2 | D45, D44 | Normal |
-| Front left | Left | IN3, IN4 | D11, D10 | Reversed in code |
-
-Keep the front-left wires in the order shown. Both sketches already reverse this motor. Use Serial Monitor at 115200 baud to see each test step.
-
-## Robot 1 soccer guide
+## Soccer guide
 
 > **Automatic start:** Aim the robot and clear its path before switching on, resetting or uploading. With saved green readings it can start on its own, even without a ball. [First setup and restart instructions](#get-ready-for-a-game)
 
@@ -154,7 +136,7 @@ For coaches, the starting gains are `KP = 4.5` and `KD = 0.35`. Correction is li
 
 **How can we show that the line rule wins?** With an adult helping, use the stand test below. Put the ball in front, then slide a white strip under the front floor sensor. Watch the front reading change to `WHITE` and the wheels switch from forward to backward. Keep fingers away from the wheels.
 
-## Pick a program for Robot 1
+## Pick a program
 
 Open one file at a time in Arduino IDE. Choose **Arduino Mega 2560** as the board.
 
@@ -236,7 +218,7 @@ The code multiplies each colour ratio by 1,000. `GREEN_MARGIN = 60` adds 60 unit
 
 Switch off power before changing wires. The pin numbers come from the code. The motor board layout, power supply and example IR circuit are suggestions. Check the actual parts before connecting them.
 
-### Wheels • Robot 1 only
+### Wheels • shared pin layout
 
 D means a digital pin on the Mega. Each pair controls one wheel. On both L298N boards, fit the ENA and ENB jumpers to enable the motors. Check wheel direction with the individual test.
 
