@@ -1,6 +1,6 @@
 # RoboCup Nationals | Our soccer robots
 
-[Download the Robot 1 student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
+[Download the 8-page Robot 1 student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
 
 ## Shared motor wiring
 
@@ -213,6 +213,27 @@ If startup is blocked, check the floor and sensor height. Send **a** to retry or
 The sketch reserves the last 128 bytes of Mega EEPROM for two copies with a checksum. It tries the newest valid copy first. The heading and ball readings are measured again at each startup.
 
 ## Check the sensors before a match
+
+### Read the floor sensor IDs
+
+See page 8 of the guide. Keep the wheels raised. To test with motors off, set `ENABLE_MOTORS = false` in `final.ino` and upload. Restore `true` and upload again before playing.
+
+At **115200 baud**, look for the channel and chip ID followed by `READY` for each sensor. A scanner can find a device at address `0x39` even when the sketch cannot read its ID. The program now accepts **0xA8** as well as **0xAB**, **0x9E** and **0x9C** on any channel.
+
+| Position | TCA channel | Example message |
+|---|---|---|
+| Front | 7 | `FRONT CH7 ID: 0xAB` |
+| Back | 0 | `BACK CH0 ID: 0xAB` |
+| Left | 2 | `LEFT CH2 ID: 0xA8` |
+| Right | 1 | `RIGHT CH1 ID: 0xA8` |
+
+- **TCA ERROR** means the channel could not be selected.
+- **ID READ FAILED** means the chip ID could not be read.
+- **ID ERROR** means the number printed above it is outside the accepted list.
+
+Switch off power before checking wires. If the front sensor is wired to CH3, change the first entry of `CHANNELS` from 7 to 3. Confirm the physical socket first. An ID alone cannot tell you which side the sensor faces. After changing channels, repeat green calibration with **g**.
+
+### Test the positions
 
 Ask an adult to help. Secure the robot on a stand so the wheels can spin freely. Keep the floor sensors close to a green sample at their usual height. Let the robot start on saved green or send **g** if needed. Watch Serial Monitor while the robot is in `AUTO`.
 

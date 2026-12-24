@@ -388,18 +388,27 @@ bool read16(byte reg, uint16_t &value) {
 
 bool initAPDS(byte index) {
 
-  if (!selectChannel(CHANNELS[index]))
+  Serial.print(SENSOR_NAMES[index]);
+  Serial.print(F(" CH"));
+  Serial.print(CHANNELS[index]);
+
+  if (!selectChannel(CHANNELS[index])) {
+    Serial.println(F(" TCA ERROR"));
     return false;
+  }
 
+  delay(10);
   int id = readAPDS(APDS_ID);
+  if (id < 0) {
+    Serial.println(F(" ID READ FAILED"));
+    return false;
+  }
 
-  if (id != 0x9E &&
-      id != 0xAB &&
-      id != 0x9C) {
-
+  Serial.print(F(" ID: 0x"));
+  Serial.println(id, HEX);
+  if (id != 0x9E && id != 0xAB && id != 0xA8 && id != 0x9C) {
     Serial.print(SENSOR_NAMES[index]);
-    Serial.println(" ID ERROR");
-
+    Serial.println(F(" ID ERROR"));
     return false;
   }
 
