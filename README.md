@@ -1,12 +1,8 @@
-# RoboCup Nationals | Our soccer robots
+# RoboCup Nationals | Robot 1
 
-[Download the 8-page Robot 1 student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test)
+[Download the 9-page Robot 1 student guide (PDF)](Soccer-Nationals.pdf) · [ForwardHold test](#forwardhold-test) · [Robot 58_2](58_2/)
 
-## Shared motor wiring
-
-Both robots now use the [Robot 1 pin layout](Robot1/). Start with the individual motor test on a stand. Check each wheel’s direction before driving, especially the front-left wheel on Robot 2. Matching pin numbers alone does not guarantee matching motor polarity.
-
-## Soccer guide
+**Using the updated sketch?** Check the floor sensor sockets first. Front uses CH1, back CH7, left CH3 and right CH0. If your saved readings used different channels or the old margin, teach green once with **g**.
 
 > **Automatic start:** Aim the robot and clear its path before switching on, resetting or uploading. With saved green readings it can start on its own, even without a ball. [First setup and restart instructions](#get-ready-for-a-game)
 
@@ -26,7 +22,7 @@ Our robot looks for a ball using six sensors across its front. Four floor sensor
 >
 > Watch what happens if the ball is ahead but the front floor sensor sees white. We treat any colour outside our green range like a white line. The robot backs away, even though that takes it away from the ball. We put the line check first in our code because we want to stay on the field.
 >
-> If we lose the ball, the robot pauses, backs up and slides from side to side. It can search without spinning because the wheels have little rollers. A turn sensor helps the robot keep facing the way we aimed it.
+> If we lose the ball, the robot backs up once for 0.3 seconds. Then it picks left or right at random and slides. It can search without spinning because the wheels have little rollers. A turn sensor helps the robot keep facing the way we aimed it.
 
 **Try pointing to each part as you speak.** Start with the six front sensors, then show a floor sensor, a wheel and the turn sensor.
 
@@ -56,7 +52,7 @@ Four colour sensors look down at the front, back, left and right. They all use t
 
 The Arduino tries the next sensor every 5 milliseconds. Each sensor collects light for about 28 milliseconds, so two quick checks may see the same reading. If any reading is over 100 milliseconds old during play, the wheels stop until fresh readings arrive.
 
-**How does the robot recognise green?** Each sensor learns its own range for red compared with green and blue compared with green. Green must be stronger than both other colours, and both comparisons must fit the learned ranges. If either test fails, `detectWhite()` reports a boundary. It does not need to name the colour.
+**How does the robot recognise green?** Each sensor learns its own range for red compared with green and blue compared with green. Green must be stronger than both other colours, and neither comparison can go above its own limit. If either test fails, `detectWhite()` reports a boundary. It does not need to name the colour.
 
 `avoidBoundary()` chooses a way out.
 
@@ -67,13 +63,7 @@ The Arduino tries the next sensor every 5 milliseconds. Each sensor collects lig
 | Two sides that meet at a corner | Move diagonally away. Front and left together mean back and right. |
 | Two opposite sides | Stop. The two directions disagree. |
 
-**Why remember a corner?** Imagine the front sensor sees a line, then the left sensor sees it too. The robot backs up and slides right. Even if the front sensor sees green first, the robot keeps both directions in memory. If a new reading points the opposite way from a remembered edge, the robot stops while the readings disagree.
-
-**How does it return to play?**
-
-1. All four sensors must report green in **three fresh rounds**. Each sensor waits at least 32 milliseconds between counted readings. A new boundary restarts the count.
-2. After the third round, the robot continues its escape for **250 milliseconds**.
-3. For the next **400 milliseconds**, it blocks moves back toward the remembered edges. After a front escape, a forward-right command becomes a slide to the right. A straight forward command makes it wait. A new boundary still comes first.
+**How long does it move away?** For 200 milliseconds, or one fifth of a second, even if the line clears early. If it still sees the line, it repeats. A new edge can change the direction and restart the timer immediately. For example, front and left together mean back and right. The three green rounds are only for starting up.
 
 ### 3. Find the ball with six sensors
 
@@ -107,16 +97,11 @@ For example, if a strong ball moves from the right to the middle, we finish lini
 
 ### 5. Search without spinning
 
-After losing the ball, we pause for 0.3 seconds. We slide toward the last side we remember, or left if we have no clue. Each row shows one trip out, across to the other side and back toward the middle. The times are in seconds.
+1. When the search starts, back up **once for 300 milliseconds**.
+2. Pick left or right at random. Slide that way for **350 to 800 milliseconds**.
+3. Pick again. Like tossing a coin, we can get the same side twice. Keep checking for the ball and the line.
 
-| Sweep | Back up first | Slide out | Slide across | Return |
-|---|---:|---:|---:|---:|
-| Small | 0.5 | 0.6 | 1.2 | 0.6 |
-| Medium | 0.3 | 0.9 | 1.8 | 0.9 |
-| Wide | 0.3 | 1.2 | 2.4 | 1.2 |
-| Repeat wide | 0 | 1.2 | 2.4 | 1.2 |
-
-The robot keeps checking for the ball and the boundary. After a boundary escape, it skips the backward steps until it finds the ball again. The rear sensor sees floor colour, so it cannot tell whether another robot is behind us.
+A confirmed ball on clear ground ends the search. If a line interrupts the search, we resume with a slide. We also skip backing up after escaping a rear line. The rear sensor only sees the floor.
 
 ### 6. Keep facing the same way
 
@@ -146,8 +131,31 @@ Open one file at a time in Arduino IDE. Choose **Arduino Mega 2560** as the boar
 | [movement.ino](Robot1/movement/movement.ino) | Drives forward, backward, left and right. |
 | [ForwardHold.ino](Robot1/ForwardHold/ForwardHold.ino) | Drives forward automatically using only the turn sensor. See page 7 of the PDF. |
 | [final.ino](Robot1/final/final.ino) | Plays soccer. Use this one for the game instructions. |
+| [StrafeTest.ino](Robot1/StrafeTest/StrafeTest.ino) | Waits for a number to test sideways movement without sensors. |
 
-**All three test programs start automatically.** Put the robot on a steady stand with the wheels off the ground before uploading a test. Keep hands away from the wheels. The letter commands only work in `final.ino`.
+**Raise the wheels on a steady stand before uploading.** Keep hands clear. The individual, movement and ForwardHold tests start by themselves and ignore commands.
+
+## Test sideways movement
+
+In **final.ino**, turn off the ball and keep all four sensors over green at normal height. In AUTO at **115200 baud**, look for `IR:0` and watch `MODE`. Seeing `AttackPWM:0` during search is normal.
+
+| MODE | What it means |
+|---|---|
+| BACK, LEFT, RIGHT | The code is asking for a search move. Check the signed wheel commands after `FR BR BL FL:` for front right, back right, back left and front left. |
+| TRACK | Check if bright lights are giving a false ball signal. |
+| ESCAPE | Look for a sensor showing WHITE. |
+| OPPOSITE_WHITE_STOP | Opposite sides see a line. Check sensor positions and calibration. |
+| STALE | Floor readings are missing or too old. Check connections with power off. |
+| DISABLED | `ENABLE_MOTORS` is false. Wheel numbers show planned commands only. |
+
+To check the wheels alone, upload **StrafeTest.ino** on the stand. It ignores lines and waits for a number. Each move lasts **700 milliseconds**. Send **s** to stop early.
+
+| Motor power (PWM) | Left | Right |
+|---|---|---|
+| 120 (game search) | 1 | 2 |
+| 180 (stronger test) | 3 | 4 |
+
+If the wheels spin on the stand but struggle on a clear floor at 120, check battery power and wheel drag. If one wheel turns the wrong way, switch off power and check its wires. Upload **final.ino** again before playing.
 
 ## ForwardHold test
 
@@ -222,16 +230,16 @@ At **115200 baud**, look for the channel and chip ID followed by `READY` for eac
 
 | Position | TCA channel | Example message |
 |---|---|---|
-| Front | 7 | `FRONT CH7 ID: 0xAB` |
-| Back | 0 | `BACK CH0 ID: 0xAB` |
-| Left | 2 | `LEFT CH2 ID: 0xA8` |
-| Right | 1 | `RIGHT CH1 ID: 0xA8` |
+| Front | 1 | `FRONT CH1 ID: 0xAB` |
+| Back | 7 | `BACK CH7 ID: 0xAB` |
+| Left | 3 | `LEFT CH3 ID: 0xA8` |
+| Right | 0 | `RIGHT CH0 ID: 0xA8` |
 
 - **TCA ERROR** means the channel could not be selected.
 - **ID READ FAILED** means the chip ID could not be read.
 - **ID ERROR** means the number printed above it is outside the accepted list.
 
-Switch off power before checking wires. If the front sensor is wired to CH3, change the first entry of `CHANNELS` from 7 to 3. Confirm the physical socket first. An ID alone cannot tell you which side the sensor faces. After changing channels, repeat green calibration with **g**.
+Switch off power before checking wires. Match each physical socket to the table. An ID alone cannot tell you which side the sensor faces. After changing channels, repeat green calibration with **g**.
 
 ### Test the positions
 
@@ -249,7 +257,7 @@ Send **s** before taking the robot off the stand.
 
 In Serial Monitor, `Peak` is the latest ball signal, `Avg` is the smoothed score, and `AttackPWM` is the chosen attack setting before steering. Check `IR_MEDIUM` (75) and `IR_STRONG` (160) against your ball and lighting. These are starting values.
 
-The code multiplies each colour ratio by 1,000. `GREEN_MARGIN = 60` adds 60 units at each end of the measured range. If green triggers an escape, first repeat **g** under match lighting. A larger margin accepts more shades. A smaller one rejects more shades. Test several parts of the field, the white line and coloured samples before playing. Similar sensor readings can make different surfaces look alike.
+Each sensor compares red and blue with green. `RG` is red × 1,000 divided by green. `BG` uses blue instead of red. The code adds `GREEN_MARGIN = 100` to each highest score from the 24 samples. For example, if the highest RG was 510, the limit is 610. There is no lower cutoff. Green must still beat both red and blue. Test several green spots and the real white line because different surfaces can look alike to the sensors.
 
 ### If something goes wrong
 
@@ -262,7 +270,7 @@ The code multiplies each colour ratio by 1,000. `GREEN_MARGIN = 60` adds 60 unit
 
 Switch off power before changing wires. The pin numbers come from the code. The motor board layout, power supply and example IR circuit are suggestions. Check the actual parts before connecting them.
 
-### Wheels • shared pin layout
+### Wheels • Robot 1
 
 D means a digital pin on the Mega. Each pair controls one wheel. On both L298N boards, fit the ENA and ENB jumpers to enable the motors. Check wheel direction with the individual test.
 
@@ -280,17 +288,17 @@ flowchart LR
 
 ### Turn sensor and floor sensors • soccer program
 
-The TCA9548A is a switch. It lets the Mega talk to one floor sensor at a time. Match each SD data wire with the SC clock wire of the same number. Front uses 7, back uses 0, left uses 2 and right uses 1.
+The TCA9548A is a switch. It lets the Mega talk to one floor sensor at a time. Match each SD data wire with the SC clock wire of the same number. Front uses 1, back uses 7, left uses 3 and right uses 0.
 
 ```mermaid
 flowchart LR
  M[Mega D20 SDA / D21 SCL] --- V[Bidirectional I2C level shifting as needed]
  V --- I[MPU6050 SDA / SCL • 0x68]
  V --- T[TCA9548A SDA / SCL • 0x70]
- T ---|SD7 / SC7| F[Front APDS9960]
- T ---|SD0 / SC0| B[Back APDS9960]
- T ---|SD2 / SC2| L[Left APDS9960]
- T ---|SD1 / SC1| R[Right APDS9960]
+ T ---|SD1 / SC1| F[Front APDS9960]
+ T ---|SD7 / SC7| B[Back APDS9960]
+ T ---|SD3 / SC3| L[Left APDS9960]
+ T ---|SD0 / SC0| R[Right APDS9960]
 ```
 
 Set the TCA address pins and MPU6050 AD0 low. Check the voltage and pull-up resistors on each board. Use a level shifter where the signal voltages differ.
