@@ -1,4 +1,3 @@
-
 #include <Arduino.h>
 #include <Wire.h>
 #include <EEPROM.h>
@@ -92,10 +91,10 @@ int ballDirection = 0;
 #define RIGHT 3
 
 const byte CHANNELS[4] = {
-  7,  // FRONT
-  0,  // BACK
-  2,  // LEFT
-  1   // RIGHT
+  1,  // FRONT
+  7,  // BACK
+  3,  // LEFT
+  0   // RIGHT
 };
 
 const char* SENSOR_NAMES[4] = {
@@ -107,7 +106,7 @@ const char* SENSOR_NAMES[4] = {
 
 // =====================================
 // Green is the only playable surface. Ratios are in thousandths.
-const int GREEN_MARGIN = 60;
+const int GREEN_MARGIN = 100;
 int minRG[4], maxRG[4], minBG[4], maxBG[4];
 
 // APDS9960 REGISTERS
@@ -160,19 +159,18 @@ byte nextColorSensor = 0;
 const unsigned long COLOR_INTERVAL = 5;
 const unsigned long COLOR_FRESH_MS = 100;
 
-const unsigned long ESCAPE_TIME = 250;
+const unsigned long ESCAPE_TIME = 200;
 const unsigned long DEBUG_INTERVAL = 250;
 const unsigned long START_DELAY = 3000;
 
 unsigned long lastColorRead = 0;
 unsigned long lastDebug = 0;
 
-const unsigned long RECOVERY_MS = 400;
 const unsigned long SAMPLE_GAP_MS = 32; // longer than 27.8 ms integration
 const byte FRONT_BIT=1<<FRONT, BACK_BIT=1<<BACK;
 const byte LEFT_BIT=1<<LEFT, RIGHT_BIT=1<<RIGHT;
-byte escapeMask=0, blockedMask=0, freshMask=0, greenRounds=0;
-unsigned long lastVote[4], clearSince=0, recoveryStart=0;
+byte escapeMask=0;
+unsigned long escapeStarted=0;
 
 bool robotEnabled = false;
 bool escapeActive = false;
@@ -205,7 +203,9 @@ void motor(int pin1, int pin2, int speedVal) {
   }
 }
 
+int wheels[4];
 void setMotors(int fr, int br, int bl, int fl) {
+  wheels[0]=fr; wheels[1]=br; wheels[2]=bl; wheels[3]=fl;
 
   motor(FR_IN1, FR_IN2, fr * FR_FORWARD);
   motor(BR_IN1, BR_IN2, br * BR_FORWARD);
@@ -249,15 +249,6 @@ int getCorrection() {
 
 void moveRobot(int forwardSpeed, int strafeSpeed) {
 
-  // Only limit tracking and search. Boundary escape always has priority.
-  if (!escapeActive && blockedMask) {
-    if (millis()-recoveryStart >= RECOVERY_MS) blockedMask=0;
-    if ((forwardSpeed>0 && (blockedMask&FRONT_BIT)) ||
-        (forwardSpeed<0 && (blockedMask&BACK_BIT))) forwardSpeed=0;
-    if ((strafeSpeed>0 && (blockedMask&RIGHT_BIT)) ||
-        (strafeSpeed<0 && (blockedMask&LEFT_BIT))) strafeSpeed=0;
-    if (!forwardSpeed && !strafeSpeed) { stopMotors(); return; }
-  }
   int correction = getCorrection();
 
   int fr = forwardSpeed - strafeSpeed - correction;
@@ -442,9 +433,9 @@ bool detectWhite(
   if (!g) { rg=bg=0; return true; }
   rg = min(32767L, (long)r*1000/g);
   bg = min(32767L, (long)b*1000/g);
-  // WHITE in the monitor means any colour outside the green range.
-  return g<=r || g<=b || rg<minRG[index] || rg>maxRG[index] ||
-         bg<minBG[index] || bg>maxBG[index];
+  // Lower ratios are allowed. Green must dominate both red and blue.
+  return g<=r || g<=b || rg>maxRG[index] ||
+         bg>maxBG[index];
 }
 
 // =====================================
@@ -495,11 +486,7 @@ bool readColor(byte index) {
   color[index].valid = true;
 
   colorUpdated[index] = millis();
-  if (escapeActive && !white && !(freshMask & (1<<index)) &&
-      colorUpdated[index]-lastVote[index] >= SAMPLE_GAP_MS) {
-    lastVote[index]=colorUpdated[index];
-    freshMask |= 1<<index;
-  }
+
 
   return true;
 }
@@ -653,39 +640,30 @@ bool contradictory(byte mask) {
          ((mask&LEFT_BIT) && (mask&RIGHT_BIT));
 }
 
-void resetConfirmation() {
-  greenRounds=freshMask=0;
-  for (byte i=0;i<4;i++) lastVote[i]=colorUpdated[i];
-}
-
+// Hold a direction for 200 ms even if the line clears early.
+// A new edge changes the escape immediately. Repeated samples of
+// the same edge do not extend the clock. Recheck at each deadline.
 bool avoidBoundary() {
   byte seen=0;
   for (byte i=0;i<4;i++) if (color[i].white) seen |= 1<<i;
   unsigned long now=millis();
-  if (seen) {
-    escapeActive=true;
-    resetConfirmation();
-    // Remember the first edge. Add adjacent edges, never reverse on conflict.
-    if (contradictory(seen | escapeMask)) {
-      stopMotors();
-      return true;
-    }
-    escapeMask |= seen;
-  } else {
-    if (!escapeActive) return false;
-    if (greenRounds<3 && freshMask==15) {
-      freshMask=0;
-      if (++greenRounds==3) clearSince=now;
-    }
-    if (greenRounds==3 && now-clearSince>=ESCAPE_TIME) {
-      blockedMask=escapeMask;
-      recoveryStart=now;
-      escapeActive=false;
-      escapeMask=0;
-      return false;
-    }
+  if (contradictory(seen)) {
+    escapeActive=false;
+    escapeMask=0;
+    stopMotors();
+    return true;
   }
-  if (!escapeMask) { stopMotors(); return true; }
+  if (escapeActive && now-escapeStarted>=ESCAPE_TIME) {
+    escapeActive=false;
+    escapeMask=0;
+    stopMotors();
+  }
+  if (seen && (!escapeActive || (seen & ~escapeMask))) {
+    escapeMask=seen;
+    escapeStarted=now;
+    escapeActive=true;
+  }
+  if (!escapeActive) return false;
   int f=(escapeMask&FRONT_BIT) ? -ESCAPE_SPEED :
         (escapeMask&BACK_BIT) ? ESCAPE_SPEED : 0;
   int x=(escapeMask&LEFT_BIT) ? ESCAPE_SPEED :
@@ -694,17 +672,11 @@ bool avoidBoundary() {
   return true;
 }
 
-// ATTACKER BALL TRACKING
-// =====================================
-
 const int SEARCH_SPEED = 120;
-const unsigned long SEARCH_WAIT_MS = 300;
-const unsigned long SEARCH_BACK_MS = 500;
-const unsigned long STEP_BACK_MS = 300;
-const unsigned long SEARCH_RADII_MS[] = {600, 900, 1200};
-const byte SEARCH_LEVELS = sizeof(SEARCH_RADII_MS)/sizeof(SEARCH_RADII_MS[0]);
-bool searching=false, lastSideRight=false, skipBackup=false;
-unsigned long lostAt=0;
+const unsigned long SEARCH_BACK_MS = 300;
+const int STRAFE_MIN_MS=350, STRAFE_MAX_MS=800;
+bool searching=false, backing=false, goRight=false;
+unsigned long legStart=0, legDuration=0;
 int candidate=0, filteredPeak=0, attackPWM=0;
 byte votes=0, strongVotes=0, misses=0;
 
@@ -748,42 +720,29 @@ int chooseAttackPWM(int direction, int peak) {
   return direction==5 ? PUSH_PWM : ALIGN_PWM;
 }
 
-// Search in expanding timed sideways sweeps.
-// Each sweep starts and ends near its midpoint. No deliberate yaw command.
-// The rear sensor sees field colour only, not obstacles or free distance.
 void searchForBall() {
   unsigned long now=millis();
   if (!searching) {
     searching=true;
-    lostAt=now;
+    backing=true;
+    legStart=now;
+    legDuration=SEARCH_BACK_MS;
   }
-  unsigned long t=now-lostAt;
-  if (t<SEARCH_WAIT_MS) { stopMotors(); return; }
-  t-=SEARCH_WAIT_MS;
-  for (byte i=0; i<SEARCH_LEVELS; ++i) {
-    if (!skipBackup) {
-      unsigned long backTime = i==0 ? SEARCH_BACK_MS : STEP_BACK_MS;
-      if (t<backTime) { backward(SEARCH_SPEED); return; }
-      t-=backTime;
-    }
-    unsigned long radius=SEARCH_RADII_MS[i];
-    // Repeat only the widest sweep. Do not keep backing up.
-    if (i==SEARCH_LEVELS-1) t%=4*radius;
-    if (t<4*radius) {
-      bool firstSide=(t<radius || t>=3*radius);
-      if (firstSide==lastSideRight) strafeRight(SEARCH_SPEED);
-      else strafeLeft(SEARCH_SPEED);
-      return;
-    }
-    t-=4*radius;
+  if (now-legStart>=legDuration) {
+    backing=false;
+    goRight=random(2)==1;
+    legDuration=random(STRAFE_MIN_MS,STRAFE_MAX_MS+1);
+    legStart=now;
   }
+  if (backing) backward(SEARCH_SPEED);
+  else if (goRight) strafeRight(SEARCH_SPEED);
+  else strafeLeft(SEARCH_SPEED);
 }
 
 void attackerLogic(int direction) {
   attackPWM=0;
   if (!direction) { searchForBall(); return; }
-  searching=skipBackup=false;
-  if (direction!=5) lastSideRight=direction>5;
+  searching=false;
   attackPWM=chooseAttackPWM(direction,filteredPeak);
   // Split the wheel budget across diagonal axes before yaw correction.
   int side=attackPWM/2;
@@ -802,6 +761,16 @@ void attackerLogic(int direction) {
 // =====================================
 
 void printDebug() {
+  Serial.print(F("MODE="));
+  if (!ENABLE_MOTORS) Serial.print(F("DISABLED"));
+  else if (!colorsHealthy()) Serial.print(F("STALE"));
+  else if (escapeActive) Serial.print(F("ESCAPE"));
+  else if (contradictory((color[0].white?1:0)|(color[1].white?2:0)|(color[2].white?4:0)|(color[3].white?8:0))) Serial.print(F("OPPOSITE_WHITE_STOP"));
+  else if (!searching) Serial.print(F("TRACK"));
+  else if (backing) Serial.print(F("BACK"));
+  else Serial.print(goRight ? F("RIGHT") : F("LEFT"));
+  Serial.print(F(" FR BR BL FL:"));
+  for(byte k=0;k<4;k++){Serial.print(wheels[k]);Serial.print(' ');}
 
   Serial.print(" Last IR strengths A0-A5: ");
   for (byte i=0;i<6;i++) { Serial.print(strength[i]); Serial.print(" "); }
@@ -1049,6 +1018,7 @@ void setup() {
   }
 
   calibrateIR();
+  randomSeed(micros() ^ (unsigned long)analogRead(A0));
   greenReady=loadGreen();
   if (greenReady) Serial.println(F("Green loaded from EEPROM. Keep clear."));
   else Serial.println(F("No valid green profile. Send g on green first."));
@@ -1062,12 +1032,11 @@ byte counts[4];
 
 void haltRobot() {
   resetTracking();
-  skipBackup = lastSideRight = false;
+
   stopMotors();
   robotEnabled=starting=sampling=autoCheck=false;
-  escapeMask=blockedMask=0;
+  escapeMask=0;
   escapeActive=false;
-  resetConfirmation();
   ballDirection=0;
 }
 
@@ -1131,10 +1100,10 @@ void sampleGreen() {
   for (byte i=0;i<4;i++) {
     minRG[i]-=GREEN_MARGIN; maxRG[i]+=GREEN_MARGIN;
     minBG[i]-=GREEN_MARGIN; maxBG[i]+=GREEN_MARGIN;
-    Serial.print(SENSOR_NAMES[i]); Serial.print(F(" RG range "));
-    Serial.print(minRG[i]); Serial.print('-'); Serial.print(maxRG[i]);
-    Serial.print(F(" BG range "));
-    Serial.print(minBG[i]); Serial.print('-'); Serial.println(maxBG[i]);
+    Serial.print(SENSOR_NAMES[i]); Serial.print(F(" RG max "));
+    Serial.print(maxRG[i]);
+    Serial.print(F(" BG max "));
+    Serial.println(maxBG[i]);
   }
   sampling=false;
   if (saveGreen()) Serial.println(F("Green stored in EEPROM."));
@@ -1197,7 +1166,8 @@ void loop() {
   // Stop if sensor readings become stale
   if (!colorsHealthy()) {
     resetTracking();
-    resetConfirmation();
+    escapeMask=0;
+    escapeActive=false;
     stopMotors();
 
     if (now - lastDebug >= DEBUG_INTERVAL) {
@@ -1215,11 +1185,12 @@ void loop() {
 
   // PRIORITY 2: Avoid white boundary
   if (avoidBoundary()) {
-    // After escape, avoid backing straight into the line again.
+    // A search interrupted by a boundary resumes with a fresh strafe.
+    bool wasSearching=searching || (escapeMask&BACK_BIT);
     resetTracking();
-    skipBackup = true;
-    if (color[LEFT].white != color[RIGHT].white)
-      lastSideRight = color[LEFT].white;
+    searching=wasSearching;
+    backing=false;
+    legDuration=0;
   } else {
 
     // PRIORITY 3: Track the ball
@@ -1241,3 +1212,5 @@ void loop() {
     printDebug();
   }
 }
+
+
