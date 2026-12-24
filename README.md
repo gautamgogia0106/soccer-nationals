@@ -158,6 +158,29 @@ Open one file at a time in Arduino IDE. Choose **Arduino Mega 2560** as the boar
 3. Aim the robot and hold it still through startup. It learns what stillness feels like, saves the direction once and gently speeds up over 0.6 seconds.
 4. For a floor test, switch off power first. Use a clear open area, point the robot in the chosen direction and power it on. Keep clear of the wheels. If it turns farther away from its aim, cut motor power and check wheel directions and the MPU mounting before testing again.
 
+### Watch ForwardHold in Serial Monitor
+
+Choose the Mega's USB port in Arduino IDE. Open **Serial Monitor at 115200 baud**. Opening it can restart the board, so keep the wheels raised. No typing is needed. Watch for the MPU check, gyro calibration and saved heading. Once driving, the robot prints about four lines per second (every 250 ms).
+
+Example after the speed has built up, with the robot pointing straight ahead
+
+```text
+Target=0.00 Yaw=0.00 Error=0.00 Deg/s=0.0 Trim=0 RightPWM=135 LeftPWM=135
+```
+
+| Reading | What it tells us |
+|---|---|
+| `Target` | The heading saved at startup, in degrees. |
+| `Yaw` | The current heading measured by the gyro. |
+| `Error` | The shortest angle back to the target. |
+| `Deg/s` | How fast the robot is turning in degrees per second. |
+| `Trim` | How much the code adds to the left motor setting and subtracts from the right. |
+| `RightPWM` and `LeftPWM` | The power settings sent to the two sides, not measured wheel speeds. |
+
+**Try the maths.** With a base setting of 135 and a trim of +20, the left side gets 155 and the right gets 115.
+
+**Blank monitor?** Check the USB data cable, selected port, 115200 baud and that you uploaded the updated ForwardHold sketch. If you see `STOPPED: MPU6050 communication error`, the motors have stopped. Switch off power, check address `0x68`, D20, D21, power and ground, then restart. The error repeats every second until reset.
+
 **What I would tell a judge:** “Imagine the robot starts facing a cone. If it turns to the left, the left wheels speed up and the right wheels slow down so it curves back. It remembers which way it was pointing. It cannot see the cone.”
 
 The normal motor setting is 135 out of 255. The code can adjust each side by up to 95. It checks how far the robot has turned and how fast it is turning. This helps it ease off as it comes back. It never commands reverse or sideways movement.

@@ -28,7 +28,10 @@ void drive(int right, int left) {
 
 void faultStop() {
   drive(0,0);
-  for (;;) delay(100);
+  for (;;) {
+    Serial.println(F("STOPPED: MPU6050 communication error. Check 0x68, SDA D20, SCL D21, power and GND. Reset after fixing."));
+    delay(1000);
+  }
 }
 
 void checkMPU() {
@@ -42,11 +45,15 @@ void setup() {
     pinMode(pins[i][1],OUTPUT);
   }
   drive(0,0);
+  Serial.begin(115200);
+  Serial.println(F("ForwardHold: keep still. Motors start automatically."));
   Wire.begin();
   Wire.setClock(100000);
   Wire.setWireTimeout(15000UL,true);
   delay(1500);
+  Serial.println(F("Checking MPU6050 at 0x68..."));
   if (mpu.begin()!=0) faultStop();
+  Serial.println(F("MPU6050 detected. Calibrating gyro. Keep still."));
   delay(500);
   mpu.calcGyroOffsets(); // keep robot stationary
   checkMPU();
@@ -58,6 +65,8 @@ void setup() {
   }
   checkMPU();
   target=mpu.getAngleZ(); // captured once, never changed by a push
+  Serial.print(F("Calibration complete. Starting forward. Target="));
+  Serial.println(target,2);
   started=millis();
 }
 
@@ -76,6 +85,16 @@ void loop() {
   int speed=elapsed<600UL ? (BASE_PWM*elapsed)/600UL : BASE_PWM;
   int change=constrain((int)trim,-speed,speed);
   drive(speed-change,speed+change);
+  static unsigned long lastReport=0;
+  if (millis()-lastReport>=250UL) {
+    lastReport=millis();
+    Serial.print(F("Target=")); Serial.print(target,2);
+    Serial.print(F(" Yaw=")); Serial.print(mpu.getAngleZ(),2);
+    Serial.print(F(" Error=")); Serial.print(error,2);
+    Serial.print(F(" Deg/s=")); Serial.print(rate,1);
+    Serial.print(F(" Trim=")); Serial.print(change);
+    Serial.print(F(" RightPWM=")); Serial.print(speed-change);
+    Serial.print(F(" LeftPWM=")); Serial.println(speed+change);
+  }
   delay(3);
 }
-
